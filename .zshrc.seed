@@ -1,0 +1,275 @@
+# ~/.zshrc — Cross-platform (macOS + Linux)
+
+# -------------------------------------------------------------------
+# SECTION: Powerlevel10k Instant Prompt
+# -------------------------------------------------------------------
+# Must stay at the very top: everything below runs behind the instant prompt.
+if [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]; then
+    source "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh"
+fi
+
+# -------------------------------------------------------------------
+# SECTION: Detect OS
+# -------------------------------------------------------------------
+case "$OSTYPE" in
+    linux-gnu*) OS="linux" ;;   # Debian/Linux
+    darwin*)    OS="macos" ;;   # macOS
+    *)          OS="unknown" ;;
+esac
+
+# Keep $PATH entries unique. With -U, prepending an entry that is already
+# present moves it to the front; appending one that is present is a no-op.
+typeset -U path PATH
+
+# -------------------------------------------------------------------
+# SECTION: Homebrew PATH (macOS)
+# -------------------------------------------------------------------
+if [[ "$OS" == "macos" ]]; then
+    # HOMEBREW_PREFIX lets the brew plugin skip `brew --prefix` (~30 ms).
+    if [ -d "/opt/homebrew/bin" ]; then
+        export PATH="/opt/homebrew/bin:$PATH"
+        export HOMEBREW_PREFIX="/opt/homebrew"
+    elif [ -d "/usr/local/bin" ]; then
+        export PATH="/usr/local/bin:$PATH"
+        export HOMEBREW_PREFIX="/usr/local"
+    fi
+    # zip and unzip come from Homebrew for parity with Debian but are keg-only (same
+    # versions as Apple's, not linked into the Homebrew bin), so put their bin dirs ahead
+    # of /usr/bin. Fixed prefix, no `brew --prefix` call at shell start.
+    for _keg in zip unzip; do
+        [ -d "${HOMEBREW_PREFIX:-/nonexistent}/opt/$_keg/bin" ] && export PATH="$HOMEBREW_PREFIX/opt/$_keg/bin:$PATH"
+    done
+    unset _keg
+    export HOMEBREW_NO_ENV_HINTS=1
+fi
+
+# -------------------------------------------------------------------
+# SECTION: Environment Variables
+# -------------------------------------------------------------------
+export CLICOLOR=1
+# GNU nano from the CLI tier (install/*.manifest) on both OSes; git follows $EDITOR
+# (no core.editor in .gitconfig).
+export EDITOR=nano
+# $TTY, not $(tty): powerlevel10k's instant prompt redirects stdin while the
+# rest of this file runs, so `tty` would report "not a tty".
+export GPG_TTY="$TTY"
+
+export GH_NO_UPDATE_NOTIFIER=1
+# Deliberately NOT setting TF_CLI_ARGS_apply="-auto-approve" here. A global
+# export removes the last confirmation before `terraform apply` mutates or
+# destroys real infrastructure, in every workspace including production, and it
+# is inherited by every subshell, script, CI runner and coding agent. Opt in per
+# project instead (direnv, or `TF_CLI_ARGS_apply=-auto-approve terraform apply`).
+
+if [[ "$OS" == "macos" ]]; then
+    export ICLOUD_DRIVE="$HOME/Library/Mobile Documents/com~apple~CloudDocs"
+fi
+
+export DEV_ROOT="$HOME/Developer"
+export DEV_BIN="$DEV_ROOT/bin"
+export DEV_REPOS="$DEV_ROOT/Repos"
+export DEV_SUPPORT="$DEV_ROOT/Support"
+
+export EZA_COLORS="da=38;5;208"
+
+# -------------------------------------------------------------------
+# SECTION: History Options
+# -------------------------------------------------------------------
+# oh-my-zsh's lib/history.zsh already sets SHARE_HISTORY, HIST_IGNORE_DUPS,
+# HIST_IGNORE_SPACE, HIST_EXPIRE_DUPS_FIRST, HIST_VERIFY and EXTENDED_HISTORY,
+# and raises HISTSIZE/SAVEHIST to at least 50000/10000 — only what it doesn't
+# cover lives here. 10000 saved entries keeps secrets typed on a command line
+# from piling up in the history file; HISTSIZE stays above SAVEHIST so
+# HIST_EXPIRE_DUPS_FIRST has duplicates to drop before real entries.
+HISTSIZE=60000
+SAVEHIST=10000
+setopt HIST_REDUCE_BLANKS    # Remove superfluous blanks
+# Keep lines that carry an obvious secret out of the history file (and so out of
+# its backups and any sync of it). Best effort: start a command with a space
+# (HIST_IGNORE_SPACE) for anything this pattern does not match.
+HISTORY_IGNORE='*(TOKEN|PASSWORD|PASSWD|SECRET|API_KEY|APIKEY|ACCESS_KEY)=*|*[Aa]uthorization:*|*[Bb]earer *'
+
+# -------------------------------------------------------------------
+# SECTION: pnpm
+# -------------------------------------------------------------------
+if [[ "$OS" == "macos" ]]; then
+    export PNPM_HOME="$HOME/Library/pnpm"
+else
+    export PNPM_HOME="$HOME/.local/share/pnpm"
+fi
+
+# -------------------------------------------------------------------
+# SECTION: PATH
+# -------------------------------------------------------------------
+# One explicit order, highest priority first. asdf shims lead so pinned
+# node/go/terraform/pnpm/dotnet versions win over Homebrew and system copies.
+# $path already holds Homebrew (section above), then the system dirs from /etc/zshenv.
+# Your own script dirs come after those, not before: a user-writable directory
+# ahead of /usr/bin would let anything that can drop a file there (a postinstall
+# script, `uv tool install`) shadow git, ssh or sudo. The cost: a script of yours
+# cannot override a system tool of the same name; call it by full path instead.
+path=(
+    "$HOME/.asdf/shims"    # asdf: node, go, terraform, pnpm, dotnet
+    $path
+    "$HOME/bin"            # your own scripts
+    "$HOME/.local/bin"     # uv-installed tools
+    "$DEV_BIN"             # ~/Developer/bin
+)
+
+# Lowest priority, appended after the system dirs.
+if [[ "$OS" == "linux" ]]; then
+    path+=("$HOME/.local/share/JetBrains/Toolbox/scripts")
+else
+    path+=("$HOME/Library/Application Support/JetBrains/Toolbox/scripts")
+fi
+# Go and .NET binaries themselves come from the asdf shims above; these are
+# only their user tool dirs (`go install`, `dotnet tool install -g`).
+path+=("$HOME/go/bin" "$HOME/.dotnet/tools")
+# pnpm global bins last: a global npm package named git/ssh/sudo must not
+# shadow the real ones.
+path+=("$PNPM_HOME")
+
+# Drop relative entries ("." or empty resolve against the cwd), then world-writable
+# directories, then entries whose directory doesn't exist: a missing PATH dir is a slot anything able to
+# create it could later fill with a shadowing binary.
+path=(${(M)path:#/*})
+path=(${^path}(N-/^W))
+
+export DOTNET_CLI_TELEMETRY_OPTOUT=1
+
+# -------------------------------------------------------------------
+# SECTION: Oh My Zsh
+# -------------------------------------------------------------------
+export ZSH="$HOME/.oh-my-zsh"
+# oh-my-zsh, the powerlevel10k theme and the zsh-autosuggestions/zsh-syntax-highlighting
+# plugins are cloned by run-manifest.sh (install/*.manifest). The theme and plugins live
+# in ~/.oh-my-zsh-custom, outside $ZSH, so updating oh-my-zsh never touches them.
+export ZSH_CUSTOM="$HOME/.oh-my-zsh-custom"
+ZSH_THEME="powerlevel10k/powerlevel10k"
+
+# -------------------------------------------------------------------
+# SECTION: Oh My Zsh Plugins
+# -------------------------------------------------------------------
+# aws plugin: wanted for asp/asr/acp/agp profile+region switching only. Its
+# default RPROMPT segment would duplicate powerlevel10k's own `aws` segment.
+SHOW_AWS_PROMPT=false
+
+# Order matters: zsh-autosuggestions stays last; zsh-syntax-highlighting is
+# sourced manually at the end of this file.
+#
+# brew, docker, docker-compose, dotnet, golang and uv add completion and
+# aliases for tools this repo installs. Each is a no-op (or only defines
+# aliases) when its tool is absent — brew on Debian, docker before its
+# optional installer has run. (ngrok is left out: ngrok v3's "zsh" completion
+# is a bash script, so the plugin's _ngrok file never loads.)
+#
+# git-auto-fetch is deliberately NOT enabled: it runs `git fetch` at every
+# prompt in whatever repo you cd into, and a hostile repo's own config can make
+# fetch run commands. Fetch explicitly instead (`git fetch` / `gfa`).
+plugins=(
+    aws
+    azure
+    brew
+    direnv
+    docker
+    docker-compose
+    dotnet
+    git
+    git-extras
+    gitfast
+    golang
+    node
+    npm
+    terraform
+    uv
+    zsh-autosuggestions
+)
+
+# -------------------------------------------------------------------
+# SECTION: Completion
+# -------------------------------------------------------------------
+# oh-my-zsh runs the one compinit, with compaudit (`-i`), before it sources
+# plugins. Homebrew's site-functions (completion for brew, docker,
+# docker-compose, omp, ghostty) must already be on $fpath by then — the brew
+# plugin adds it too, but only after that compinit. Keep the dump in the cache
+# dir instead of oh-my-zsh's default ~/.zcompdump-<host>-<version>.
+for _brew_prefix in /opt/homebrew /usr/local /home/linuxbrew/.linuxbrew; do
+    if [[ -d "$_brew_prefix/share/zsh/site-functions" ]]; then
+        fpath+=("$_brew_prefix/share/zsh/site-functions")
+        break
+    fi
+done
+unset _brew_prefix
+# Your own completion functions (`_name` files). Before compinit, so it finds them.
+fpath+=("$HOME/.config/zsh/completions")
+ZSH_COMPDUMP="${XDG_CACHE_HOME:-$HOME/.cache}/zcompdump"
+[[ -d "${ZSH_COMPDUMP:h}" ]] || mkdir -p "${ZSH_COMPDUMP:h}"
+
+# -------------------------------------------------------------------
+# SECTION: Load Oh My Zsh & Powerlevel10k
+# -------------------------------------------------------------------
+[[ -s "$ZSH/oh-my-zsh.sh" ]] && source "$ZSH/oh-my-zsh.sh"
+[[ -f ~/.p10k.zsh ]] && source ~/.p10k.zsh
+
+# -------------------------------------------------------------------
+# SECTION: FZF Key Bindings & Completion
+# -------------------------------------------------------------------
+# ~/.fzf.zsh (written by fzf's installer) checks for fzf itself.
+[[ -f ~/.fzf.zsh ]] && source ~/.fzf.zsh
+export FZF_DEFAULT_OPTS="--height 40% --layout=reverse --border"
+
+# -------------------------------------------------------------------
+# SECTION: Zoxide
+# -------------------------------------------------------------------
+if command -v zoxide >/dev/null 2>&1; then
+    # `zoxide init` output is cached, keyed on the resolved binary path plus its mtime:
+    # brew's Cellar path changes per version, apt's /usr/bin/zoxide does not but its
+    # mtime does. Atomic write so a partial file is never sourced.
+    zmodload -F zsh/stat b:zstat 2>/dev/null
+    _zo_bin="${commands[zoxide]:A}"
+    zstat -A _zo_mt +mtime -- "$_zo_bin" 2>/dev/null
+    _zo_dir="${XDG_CACHE_HOME:-$HOME/.cache}/zsh"
+    _zo_cache="$_zo_dir/zoxide-${_zo_bin//\//_}-${_zo_mt[1]:-0}.zsh"
+    # `mkdir -m` only sets the mode of the last directory, and does nothing if it
+    # already exists. Use the cache only in a directory you own and have locked to
+    # 700; otherwise another user could plant a file that every shell would source.
+    mkdir -p -m 700 "$_zo_dir" 2>/dev/null
+    if [[ -O "$_zo_dir" ]] && chmod 700 "$_zo_dir" 2>/dev/null; then
+        if [[ ! -s "$_zo_cache" ]]; then
+            if zoxide init --cmd cd zsh >"$_zo_cache.$$" 2>/dev/null && [[ -s "$_zo_cache.$$" ]]; then
+                # Drop the caches of older binaries so they do not pile up.
+                _zo_old=("$_zo_dir"/zoxide-*.zsh(N))
+                (( ${#_zo_old} )) && rm -f -- "${_zo_old[@]}"
+                mv -f "$_zo_cache.$$" "$_zo_cache"
+            else
+                rm -f "$_zo_cache.$$"
+            fi
+        fi
+        if [[ -s "$_zo_cache" ]]; then source "$_zo_cache"; else eval "$(zoxide init --cmd cd zsh)"; fi
+    else
+        eval "$(zoxide init --cmd cd zsh)"
+    fi
+    unset _zo_cache _zo_dir _zo_bin _zo_mt _zo_old
+fi
+
+# -------------------------------------------------------------------
+# SECTION: Private Functions & Variables
+# -------------------------------------------------------------------
+# Never commit ~/.zshrc.private: it holds secrets and machine-specific values.
+[[ -f ~/.zshrc.private ]] && source ~/.zshrc.private
+
+# -------------------------------------------------------------------
+# SECTION: Aliases
+# -------------------------------------------------------------------
+[[ -f ~/.zshrc.alias ]] && source ~/.zshrc.alias
+
+# -------------------------------------------------------------------
+# SECTION: Syntax Highlighting (Keep Last)
+# -------------------------------------------------------------------
+# zsh-syntax-highlighting registers a zle-line-pre-redraw hook (zsh > 5.8) and
+# must come after anything else that adds ZLE hooks or widgets, so it stays at
+# the very end of this file.
+if [[ -f "$ZSH_CUSTOM/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh" ]]; then
+    source "$ZSH_CUSTOM/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh"
+    ZSH_HIGHLIGHT_STYLES[globbing]='fg=214'
+fi
