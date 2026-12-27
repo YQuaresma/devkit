@@ -213,12 +213,12 @@ t_upgrade_refuses_unsigned_and_wrong_key_releases_even_when_the_callers_assume_y
     cli install
     local before; before="$(git -C "${CHECKOUT}" rev-parse HEAD)"
     release_as unsigned v1.0.1
-    DOTFILES_UPDATE_ASSUME_YES=1 CLI_ASSUME_YES=1 cli upgrade
+    CLI_ASSUME_YES=1 cli upgrade
     assert_status 1
     assert_out_has "refusing v1.0.1"
     assert_eq "${before}" "$(git -C "${CHECKOUT}" rev-parse HEAD)" "moved to an unsigned release"
     release_as other v1.0.2
-    DOTFILES_UPDATE_ASSUME_YES=1 cli upgrade v1.0.2
+    CLI_ASSUME_YES=1 cli upgrade v1.0.2
     assert_status 1
     assert_out_has "refusing v1.0.2"
     assert_eq "${before}" "$(git -C "${CHECKOUT}" rev-parse HEAD)" "moved to a release signed by another key"

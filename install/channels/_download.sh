@@ -135,7 +135,7 @@ _dl_deb_arch() { dpkg --print-architecture; }
 # server that gives none) means download as before.
 
 # _dl_stamp_file NAME — where NAME's stored stamp lives (CLI_STAMP_DIR overrides it, for the tests).
-_dl_stamp_file() { printf '%s/%s\n' "${CLI_STAMP_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}/dotfiles/stamps}" "$1"; }
+_dl_stamp_file() { printf '%s/%s\n' "${CLI_STAMP_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}/devkit/stamps}" "$1"; }
 
 # _dl_stamp_set NAME STAMP — store STAMP; an empty STAMP forgets the stored one instead.
 _dl_stamp_set() {

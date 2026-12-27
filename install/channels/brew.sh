@@ -6,7 +6,7 @@
 # formula or cask, including its download url and checksum, so install and upgrade first check the tap out at that
 # commit (detached, `brew tap` then fetch and checkout) and run brew with HOMEBREW_NO_AUTO_UPDATE=1, because a
 # `brew update` moves every tap back to its default branch. The pin holds for what this channel installs; a later
-# `brew update` (the dotfiles repo's sys-update.sh brew stage) unpins the tap until the channel's next install or upgrade, so a plain
+# `brew update` (a system update's brew stage) unpins the tap until the channel's next install or upgrade, so a plain
 # `brew upgrade` outside this channel would use the tap's HEAD. `run-manifest.sh --bump` moves tap-ref= to the tip
 # of the tap repository (_brew_bump). Homebrew's own taps (core, cask) are not pinned: they are the platform's trust
 # root, and their formulae and casks carry their own checksums.

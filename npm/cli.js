@@ -15,7 +15,7 @@ const devkitDir = path.resolve(env.DEVKIT_REPO_DIR || path.join(home, "Developer
 const repoUrl = env.DEVKIT_REPO || "https://github.com/YQuaresma/devkit.git";
 const branch = env.DEVKIT_BRANCH || "main";
 
-// ~/.devkit is the path every script and the dotfiles repo use; it is not configurable.
+// ~/.devkit is the path every script uses; it is not configurable.
 const homeLink = path.join(home, ".devkit");
 const homeLinks = ["bin", "install"]; // the only parts of the checkout linked into ~/.devkit
 
@@ -138,7 +138,6 @@ function install() {
   link();
   console.log("\nInstalled. Nothing else was installed: run the installer yourself, it asks before running vendor scripts:");
   console.log("\n  bash ~/.devkit/install/run-manifest.sh --install\n");
-  console.log("The dotfiles repo (shell config, symlinks into $HOME) is separate: see its README.");
   console.log(`Update with: ${NPX} upgrade`);
 }
 

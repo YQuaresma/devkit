@@ -100,7 +100,6 @@ cli_fatal() { error "$*" >&2; exit 1; }
 # cli_rank CHANNEL — the run group of a channel: 1 the OS package manager (brew, apt), 2 everything else (downloads,
 # git clones, vendor scripts, the GUI tarball channels, login-shell, system), 3 runtimes (asdf, uv), 4 npm globals.
 # They need their own binary (group 1 or 2) and npm needs asdf's node, so the groups also encode the dependencies.
-# The dotfile symlinks are not a row: install/initialise.sh runs sys-symlinks.sh before the first run of this script.
 cli_rank() {
     case "$1" in
         brew|apt) echo 1 ;;
@@ -469,29 +468,7 @@ cli_manage() {
         success "Dry run: nothing was changed."
     else
         success "${CLI_LABEL} ${noun} complete."
-        echo
-        if [[ "${mode}" == install && "${CLI_GUI}" -eq 0 ]]; then cli_remind_symlinks; fi
     fi
-}
-
-# cli_remind_symlinks — after a CLI --install, say so when sys-symlinks.sh --check (every folder and file link it
-# makes, not just ~/bin) finds a link missing or pointing elsewhere, and how to fix it. Silent when all are in place or
-# the dotfiles clone has no such script.
-cli_remind_symlinks() {
-    local script missing n sample
-    script="${HOME}/.dotfiles/symlinks/home/bin/sys-symlinks.sh"
-    [[ -f "${script}" ]] || return 0
-    if missing="$(bash "${script}" --check 2>/dev/null)"; then return 0; fi
-    n="$(grep -c . <<<"${missing}" || true)"
-    sample="$(grep . <<<"${missing}" | head -3 | paste -sd, - || true)"
-    if [[ "${n}" -gt 0 ]]; then
-        warning "${n} dotfile link(s) are missing or point elsewhere (${sample//,/, }$([[ "${n}" -gt 3 ]] && echo ', ...')). Link them with:"
-    else
-        warning "The dotfile links could not be checked. Link them with:"
-    fi
-    echo
-    echo "  bash ~/.dotfiles/symlinks/home/bin/sys-symlinks.sh"
-    echo
 }
 
 # cli_apt_location SPEC — where an apt row's package put its program: its top-level directory under /opt (Helium,
@@ -532,7 +509,7 @@ cli_cask_location() {
 # no such command the package's files.
 # The home directory is written as ~. Only for --check output: install/upgrade compare versions as plain text.
 cli_check_location() {
-    local bin="" version="$2" home_lit='~/' plugin cmd="$1"
+    local bin="" version="$2" home_lit='~/' home_pat="${HOME}/" plugin cmd="$1"
     if [[ "${version}" != /* && "${version}" != *"(/"* && "${version}" != *" /"* ]]; then
         case "$3" in
             asdf)
@@ -549,7 +526,8 @@ cli_check_location() {
         if [[ "${bin}" != /* && "$3" == brew && "$4" == "--cask "* ]]; then bin="$(cli_cask_location "$4")"; fi
         if [[ "${bin}" == /* ]]; then version="${version} (${bin})"; fi
     fi
-    printf '%s\n' "${version//"${HOME}/"/${home_lit}}"
+    # The pattern sits in a variable: bash 3.2 (macOS) keeps the quotes of an inline "${HOME}/" pattern in the result.
+    printf '%s\n' "${version//"${home_pat}"/${home_lit}}"
 }
 
 # cli_check — print "name  version  location" as aligned columns for each selected row under its channel header (the

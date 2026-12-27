@@ -330,32 +330,6 @@ EOF
     assert_out_row b Removed
 }
 
-t_install_ends_by_asking_to_run_sys_symlinks_while_any_dotfile_link_is_missing() {
-    setup_cli; as_macos
-    manifest 'b|brew||apt|'
-    local script="${HOME}/.dotfiles/symlinks/home/bin/sys-symlinks.sh"
-    # no dotfiles clone: nothing to remind about
-    run bash "${RUN_CLI}" --install
-    assert_status 0
-    assert_out_lacks "sys-symlinks.sh"
-    # stand-in for `sys-symlinks.sh --check`: lists a missing link until $HOME/linked exists
-    mkdir -p "$(dirname "${script}")"
-    printf '%s\n' '#!/usr/bin/env bash' '[[ -e "$HOME/linked" ]] && exit 0' 'echo "~/.zshrc"' 'exit 1' > "${script}"
-    run bash "${RUN_CLI}" --install
-    assert_status 0
-    assert_out_has "dotfile link(s) are missing or point elsewhere"
-    assert_out_has "bash ~/.dotfiles/symlinks/home/bin/sys-symlinks.sh"
-    run bash "${RUN_CLI}" --install --dry-run
-    assert_out_lacks "sys-symlinks.sh"
-    run bash "${RUN_CLI}" --upgrade
-    assert_out_lacks "sys-symlinks.sh"
-    touch "${HOME}/linked"
-    run bash "${RUN_CLI}" --install
-    assert_status 0
-    assert_out_has "CLI tools installation complete."
-    assert_out_lacks "sys-symlinks.sh"
-}
-
 t_refresh_keys_asks_installed_rows_of_channels_that_support_it_and_fails_closed() {
     setup_cli; as_debian
     stub sudo
@@ -537,6 +511,13 @@ t_bump_is_not_combined_with_other_modes_or_the_apt_only_flags() {
 }
 
 # ---------------------------------------------------------------- --check
+
+t_check_writes_the_home_directory_as_a_tilde_without_stray_quotes() {
+    load_function "${RUN_CLI}" cli_check_location
+    run cli_check_location a "1.0 (${HOME}/.asdf/installs/a/1.0) ${HOME}/x" system "-"
+    assert_status 0
+    assert_eq '1.0 (~/.asdf/installs/a/1.0) ~/x' "${OUT}"
+}
 
 t_check_prints_name_channel_and_version() {
     setup_cli; as_macos
