@@ -9,7 +9,7 @@
 #   --uninstall   remove each row that is installed (bootstrap rows are never removed)
 #   --upgrade     upgrade each row that is installed (bootstrap rows too)
 #   --gui         act on the GUI apps of this OS instead of the CLI tools
-#   --skip-pkg-manager  with --upgrade: skip the brew/apt rows (the dotfiles repo's sys-update.sh upgrades them already)
+#   --skip-pkg-manager  with --upgrade: skip the brew/apt rows (a system package upgrade already covers them)
 #   --refresh-keys  Debian, with --install: fetch, verify and rewrite every vendor apt key and repo file again, even
 #                 for rows that are already installed (after a vendor rotated its signing key)
 #   --list        print the row names for this OS, one per line, in install order
