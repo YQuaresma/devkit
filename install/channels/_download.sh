@@ -39,21 +39,42 @@ _dl_latest_tag() {
 # _dl_url OWNER/REPO TAG ASSET — the release download URL.
 _dl_url() { printf 'https://github.com/%s/releases/download/%s/%s\n' "$1" "$2" "$3"; }
 
-# _dl_digest OWNER/REPO ASSET — print the sha256 (hex) the release API reports for ASSET; fail
-# when the asset has no digest.
+# _dl_digest OWNER/REPO TAG ASSET — print the sha256 (hex) the release API reports for ASSET of release TAG (the
+# tag's own release, never "latest", so a release published meanwhile cannot change the answer); fail when the asset
+# has no digest. Used by --bump to fill the pin; installs verify against the pin in the manifest.
 _dl_digest() {
     local digest
-    _dl_valid "asset name" "$2" '^[A-Za-z0-9][A-Za-z0-9._+-]*$' || return 1
-    digest="$(gh api "repos/$1/releases/latest" --jq ".assets[] | select(.name == \"$2\") | .digest")" || {
-        error "Could not read the release assets of $1" >&2
+    _dl_valid "release tag" "$2" '^[A-Za-z0-9][A-Za-z0-9._+-]*$' || return 1
+    _dl_valid "asset name" "$3" '^[A-Za-z0-9][A-Za-z0-9._+-]*$' || return 1
+    digest="$(gh api "repos/$1/releases/tags/$2" --jq ".assets[] | select(.name == \"$3\") | .digest")" || {
+        error "Could not read the assets of release $2 of $1" >&2
         return 1
     }
     if [[ ! "${digest}" =~ ^sha256:[0-9a-fA-F]{64}$ ]]; then
-        error "No sha256 digest published for $2 in $1; refusing to install it" >&2
+        error "No sha256 digest published for $3 in $1 $2" >&2
         return 1
     fi
     printf '%s\n' "${digest#sha256:}" | tr 'A-F' 'a-f'
 }
+
+# _dl_pin SPEC KEY LABEL ERE — print the value of the pin KEY of SPEC; fail with an error naming LABEL when the
+# option is missing or does not match ERE. Every pinned channel refuses to download without its pins.
+_dl_pin() {
+    local value
+    value="$(spec_opt "$1" "$2")" || value=""
+    if [[ -z "${value}" ]]; then
+        error "The spec has no pinned $3 ($2=); run run-manifest.sh --bump to fill it in" >&2
+        return 1
+    fi
+    _dl_valid "$3" "${value}" "$4" || return 1
+    printf '%s\n' "${value}"
+}
+
+# Patterns of the pinned values (used by the channels that source this file).
+# shellcheck disable=SC2034
+DL_RE_SHA256='^[0-9a-f]{64}$'
+# shellcheck disable=SC2034
+DL_RE_TAG='^[A-Za-z0-9][A-Za-z0-9._+-]*$'
 
 # _dl_sha256 FILE — print the sha256 (hex) of FILE with whichever tool the userland has.
 _dl_sha256() {
@@ -82,12 +103,10 @@ _dl_verify() {
     fi
 }
 
-# _dl_fetch OWNER/REPO TAG ASSET OUT — download the release asset to OUT and verify it against the
-# digest GitHub reports. The digest is read first, so a missing one aborts before any download.
-# The caller removes OUT on failure.
+# _dl_fetch OWNER/REPO TAG ASSET OUT WANT — download the asset of release TAG to OUT and verify it against the
+# sha256 WANT pinned in the manifest; a mismatch is refused, there is no override. The caller removes OUT on failure.
 _dl_fetch() {
-    local repo="$1" tag="$2" asset="$3" out="$4" want url
-    want="$(_dl_digest "${repo}" "${asset}")" || return 1
+    local repo="$1" tag="$2" asset="$3" out="$4" want="$5" url
     url="$(_dl_url "${repo}" "${tag}" "${asset}")"
     cli_run curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL -o "${out}" "${url}" || {
         error "Download failed: ${url}" >&2

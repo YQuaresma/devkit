@@ -131,10 +131,11 @@ usage_header() { printf '\n%bUsage:%b %s\n\n' "${BOLD}" "${RESET}" "$*"; }
 # SECTION: Prompts
 # =============================================================================
 
-# confirm "question" — Y/N prompt, default No. Declines on EOF (no tty), so
-# unattended runs fail closed.
+# confirm "question" — Y/N prompt, default No. Declines unless stdin is a terminal
+# (and on EOF), so unattended runs fail closed even when an answer is piped in.
 confirm() {
     local response prompt
+    [[ -t 0 ]] || return 1
     printf -v prompt '%b%s %s [y/N]: %b' "${BOLD}" "${ICON_POINTER}" "$1" "${RESET}"
     while true; do
         read -r -p "${prompt}" response || return 1
@@ -269,15 +270,25 @@ key_pin_matches() {
 # backup_path PATH [copy] — back PATH up next to itself as PATH.bak.<yyyymmddhhmmss>[.N]
 # and print the backup path. N (2, 3, ...) is added only when the same second repeats,
 # so the unsuffixed name is backup 1 of that second. Moves PATH; "copy" keeps it.
+# Never replaces anything (mv -n / cp -pn), and a name that appears between the check and
+# the move is skipped for the next suffix.
 backup_path() {
     local src="$1" base dest n=1
     base="${src}.bak.$(date +%Y%m%d%H%M%S)"
     dest="${base}"
-    while [[ -e "${dest}" || -L "${dest}" ]]; do
-        n=$((n + 1))
-        dest="${base}.${n}"
+    while :; do
+        while [[ -e "${dest}" || -L "${dest}" ]]; do
+            n=$((n + 1))
+            dest="${base}.${n}"
+        done
+        if [[ "${2:-}" == "copy" ]]; then
+            if cp -pn -- "${src}" "${dest}" 2>/dev/null && [[ -f "${dest}" && ! -L "${dest}" ]]; then break; fi
+        else
+            if mv -n -- "${src}" "${dest}" 2>/dev/null && [[ ( -e "${dest}" || -L "${dest}" ) && ! -e "${src}" && ! -L "${src}" ]]; then break; fi
+        fi
+        # Not done: retry only when someone else took the name meanwhile, else it is a real failure.
+        [[ -e "${dest}" || -L "${dest}" ]] || return 1
     done
-    if [[ "${2:-}" == "copy" ]]; then cp -p "${src}" "${dest}" || return 1; else mv "${src}" "${dest}" || return 1; fi
     printf '%s\n' "${dest}"
 }
 

@@ -1,12 +1,23 @@
 #!/usr/bin/env bash
 # brew channel for run-manifest.sh, sourced in a subshell by cli_dispatch (never executed).
 # spec: the arguments after `brew install`, optionally followed by ";" options, e.g.
-#   "git", "--cask codex", "can1357/tap/omp".
+#   "git", "--cask codex", "--cask stablyai/orca/orca;tap-ref=<40 hex>".
+# A package from a third-party tap (owner/tap/name) must carry tap-ref=<commit sha>: the tap's owner controls the
+# formula or cask, including its download url and checksum, so install and upgrade first check the tap out at that
+# commit (detached, `brew tap` then fetch and checkout) and run brew with HOMEBREW_NO_AUTO_UPDATE=1, because a
+# `brew update` moves every tap back to its default branch. The pin holds for what this channel installs; a later
+# `brew update` (the dotfiles repo's sys-update.sh brew stage) unpins the tap until the channel's next install or upgrade, so a plain
+# `brew upgrade` outside this channel would use the tap's HEAD. `run-manifest.sh --bump` moves tap-ref= to the tip
+# of the tap repository (_brew_bump). Homebrew's own taps (core, cask) are not pinned: they are the platform's trust
+# root, and their formulae and casks carry their own checksums.
 
-# _brew_parse SPEC — set BREW_PKG and BREW_KIND (--cask or --formula) from SPEC.
+# _brew_parse SPEC — set BREW_PKG, BREW_KIND (--cask or --formula), BREW_TAP (owner/tap for a third-party tap, else
+# empty) and BREW_TAP_REF (the pinned commit, empty without tap-ref=) from SPEC.
 _brew_parse() {
     local main
     main="$(spec_main "$1")"
+    BREW_TAP=""
+    BREW_TAP_REF="$(spec_opt "$1" tap-ref)" || BREW_TAP_REF=""
     if [[ "${main}" == "--cask "* ]]; then
         BREW_KIND="--cask"
         BREW_PKG="${main#--cask }"
@@ -16,6 +27,38 @@ _brew_parse() {
     fi
     # A tap formula is listed by its short name.
     BREW_SHORT="${BREW_PKG##*/}"
+    if [[ "${BREW_PKG}" =~ ^([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/[A-Za-z0-9._-]+$ ]]; then BREW_TAP="${BASH_REMATCH[1]}"; fi
+    if [[ "${BREW_TAP}" == [Hh]omebrew/* ]]; then BREW_TAP=""; fi
+}
+
+# _brew_pin_tap — for a third-party tap: check the tap out at the pinned commit BREW_TAP_REF and stop brew from
+# updating it behind our back. Fails without a valid tap-ref=, or unless the tap's HEAD is that commit afterwards.
+_brew_pin_tap() {
+    local dir head
+    [[ -n "${BREW_TAP}" ]] || return 0
+    if ! [[ "${BREW_TAP_REF}" =~ ^[0-9a-f]{40}$ ]]; then
+        error "brew: ${BREW_PKG} is from the third-party tap ${BREW_TAP}; the spec needs tap-ref=<40-hex commit sha> (run run-manifest.sh --bump)"
+        return 1
+    fi
+    export HOMEBREW_NO_AUTO_UPDATE=1
+    if [[ "${MANAGE_DRY_RUN:-0}" -eq 1 ]]; then
+        cli_run brew tap "${BREW_TAP}" || return 1
+        cli_run git -C "<${BREW_TAP} tap>" fetch --quiet origin "${BREW_TAP_REF}" || return 1
+        cli_run git -C "<${BREW_TAP} tap>" checkout --quiet --detach "${BREW_TAP_REF}" || return 1
+        return 0
+    fi
+    brew tap "${BREW_TAP}" >/dev/null || return 1
+    dir="$(brew --repo "${BREW_TAP}")" || return 1
+    head="$(git -C "${dir}" rev-parse HEAD 2>/dev/null)" || head=""
+    if [[ "${head}" != "${BREW_TAP_REF}" ]]; then
+        git -C "${dir}" fetch --quiet origin "${BREW_TAP_REF}" || return 1
+        git -C "${dir}" checkout --quiet --detach "${BREW_TAP_REF}" || return 1
+        head="$(git -C "${dir}" rev-parse HEAD)" || return 1
+    fi
+    if [[ "${head}" != "${BREW_TAP_REF}" ]]; then
+        error "brew: the ${BREW_TAP} tap is at ${head}, not the pinned ${BREW_TAP_REF}"
+        return 1
+    fi
 }
 
 # _brew_cached KEY CMD... — print CMD's output, running it once per run: the first call stores it in
@@ -60,6 +103,7 @@ channel_foreign() {
 
 channel_install() {
     _brew_parse "$2"
+    _brew_pin_tap || return 1
     if [[ "${BREW_KIND}" == "--cask" ]]; then
         cli_run brew install --cask --adopt "${BREW_PKG}" || {
             # Tell "this cask no longer exists" (renamed or removed upstream) apart from a real failure.
@@ -74,6 +118,7 @@ channel_install() {
 
 channel_upgrade() {
     _brew_parse "$2"
+    _brew_pin_tap || return 1
     local -a args=(upgrade)
     [[ "${BREW_KIND}" == "--cask" ]] && args+=(--cask)
     args+=("${BREW_PKG}")
@@ -83,7 +128,12 @@ channel_upgrade() {
     fi
     # Only outdated packages need brew: `brew upgrade` on an up-to-date one is a slow no-op.
     local outdated
-    outdated="$(_brew_cached "outdated${BREW_KIND}" brew outdated "${BREW_KIND}" --quiet)" || return 1
+    # A pinned tap was just moved to its commit: the run's cached outdated list may predate that.
+    if [[ -n "${BREW_TAP}" ]]; then
+        outdated="$(brew outdated "${BREW_KIND}" --quiet)" || return 1
+    else
+        outdated="$(_brew_cached "outdated${BREW_KIND}" brew outdated "${BREW_KIND}" --quiet)" || return 1
+    fi
     grep -qxF -e "${BREW_PKG}" -e "${BREW_SHORT}" <<<"${outdated}" || return 0
     # Real upgrade: show brew's output (download progress, a sudo password prompt for pkg casks).
     info "Upgrading ${BREW_PKG}..."
@@ -99,6 +149,24 @@ channel_uninstall() {
     else
         cli_run brew uninstall "${BREW_PKG}"
     fi
+}
+
+# _brew_bump SPEC — print SPEC with tap-ref= set to the tip of the third-party tap's repository
+# (https://github.com/<owner>/homebrew-<tap>, `git ls-remote ... HEAD`); a Homebrew-core row has no pin and is
+# returned as it is.
+_brew_bump() {
+    local spec="$1" sha
+    _brew_parse "${spec}"
+    if [[ -z "${BREW_TAP}" ]]; then
+        printf '%s\n' "${spec}"
+        return 0
+    fi
+    sha="$(git ls-remote -- "https://github.com/${BREW_TAP%%/*}/homebrew-${BREW_TAP##*/}" HEAD | awk 'NR == 1 { print $1 }')" || return 1
+    if ! [[ "${sha}" =~ ^[0-9a-f]{40}$ ]]; then
+        error "brew: could not read HEAD of the ${BREW_TAP} tap" >&2
+        return 1
+    fi
+    spec_set "${spec}" tap-ref "${sha}"
 }
 
 # channel_check NAME SPEC — print the installed version; fail if the package is missing.

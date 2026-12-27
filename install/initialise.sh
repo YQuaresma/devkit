@@ -238,7 +238,7 @@ install_gh() {
 # Install The Devkit (npx)
 # ---------------------------------
 # Runs the devkit's npx installer: it clones this repo to ~/Developer/Repos/devkit at the latest release and links its
-# bin/ and install/ into ~/.devkit (and sys-update.sh into ~/bin). Skipped when ~/.devkit already has run-manifest.sh.
+# bin/ and install/ into ~/.devkit. Skipped when ~/.devkit already has run-manifest.sh.
 # git reaches GitHub through gh's credential helper, set through git's environment so no config file is written;
 # that is what lets the clone work when the repo is private. Needs Node 18+, which install_bootstrap installs.
 install_devkit() {
@@ -266,7 +266,7 @@ install_devkit() {
 # ---------------------------------
 # Offers to run install/run-manifest.sh --install, the idempotent installer for everything else: the CLI tier, the
 # Debian build toolchain and the default shell are rows of the OS manifest.
-# Default is No, and it fails closed without a tty (same gate style as sys-update.sh). confirm comes from the
+# Default is No, and it fails closed without a tty (same gate style as the dotfiles repo's sys-update.sh). confirm comes from the
 # devkit's functions.sh — it only exists now that the devkit is installed, so it's sourced here, in a subshell, not
 # at the top.
 offer_install() {
@@ -302,13 +302,38 @@ offer_install() {
         echo
         echo "  bash ~/.devkit/install/run-manifest.sh --gui --install"
         echo
-        echo "The OS-wide package upgrade is a separate step: bash ~/.devkit/bin/sys-update.sh"
+        echo "The OS-wide package upgrade is a separate step: sys-update.sh, from the dotfiles repo"
     else
         echo "Skipped. Run it when you're ready:"
         echo
         echo "  $install_cmd"
         echo
     fi
+}
+
+# ---------------------------------
+# Remove the standalone download
+# ---------------------------------
+# Deletes this script only when it is a file somebody downloaded just to run it: named
+# initialise.sh, not inside a git work tree and not under ~/.devkit. Run from the
+# checkout (bash ~/.devkit/install/initialise.sh) it would dirty the tree and block every
+# later devkit upgrade; piped (curl | bash) $0 is "bash", which may be an unrelated file.
+remove_standalone_copy() {
+    [[ -f "$0" && ! -L "$0" && "$(basename -- "$0")" == "initialise.sh" ]] || return 0
+    local dir logical d
+    dir="$(cd -- "$(dirname -- "$0")" 2>/dev/null && pwd -P)" || return 0
+    logical="$(cd -- "$(dirname -- "$0")" 2>/dev/null && pwd)" || return 0
+    git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 && return 0
+    case "$logical" in
+        "$HOME/.devkit"|"$HOME/.devkit"/*) return 0 ;;
+    esac
+    # ~/.devkit/{bin,install} are links into the checkout: its real folders count as ~/.devkit too.
+    for d in "$HOME/.devkit"/*; do
+        [[ -d "$d" ]] || continue
+        d="$(cd -- "$d" && pwd -P)"
+        [[ "$dir" == "$d" || "$dir" == "$d"/* ]] && return 0
+    done
+    rm -- "$0"
 }
 
 # ---------------------------------
@@ -325,9 +350,7 @@ main() {
     # Before the hand-off, so it is gone even if run-manifest.sh fails or is
     # declined (bash has already parsed everything up to the `main` call, and
     # run-manifest.sh is the re-run entry point from here on).
-    if [[ -f "$0" ]]; then
-        rm -- "$0"
-    fi
+    remove_standalone_copy
 
     offer_install
 }

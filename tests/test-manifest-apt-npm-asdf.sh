@@ -14,6 +14,7 @@ source "${BIN_DIR}/functions.sh"
 RUN_CLI="${REPO_ROOT}/install/run-manifest.sh"
 load_function "${RUN_CLI}" spec_main
 load_function "${RUN_CLI}" spec_opt
+load_function "${RUN_CLI}" spec_set
 load_function "${RUN_CLI}" cli_run
 load_function "${RUN_CLI}" cli_say
 
@@ -257,6 +258,78 @@ t_apt_repo_google_adds_the_pinned_key_and_source_before_the_index_update_and_ins
         || fail "key not fetched from Google"
 }
 
+# key_file_stubs — sudo and gpg stubs that record the file `gpg --show-keys` checked last and the one `sudo install`
+# was given (with the mode of its directory at that moment); `gpg --dearmor` writes marker bytes so the two differ.
+key_file_stubs() {
+    stub sudo '
+echo "sudo $*" >> "$TEST_TMP/order"
+case "$1" in
+    tee) cat > "${@: -1}" ;;
+    install) if [[ "$2" == -m && "$4" == -d ]]; then mkdir -p "$5"; else
+        echo "$4" >> "$TEST_TMP/installed-src"
+        { stat -f %Lp "$(dirname "$4")" 2>/dev/null || stat -c %a "$(dirname "$4")"; } >> "$TEST_TMP/installed-dirmode"
+        cp "$4" "$5"; fi ;;
+esac
+exit 0'
+    stub gpg '
+if [[ "$*" == *--dearmor* ]]; then cat; echo DEARMORED; exit 0; fi
+f="${@: -1}"
+echo "$f" > "$TEST_TMP/checked-last"
+if [[ -n "${GPG_BAD_DEARMORED:-}" && "$(cat "$f")" == *DEARMORED* ]]; then printf "pub:-:2048:1:AAAA:1::::-:::scSC::::::23::0:\nfpr:::::::::DEADBEEF:\n"; else cat "$TEST_TMP/gpg.out"; fi'
+}
+
+t_apt_repo_key_files_live_in_a_private_mktemp_directory_and_the_checked_file_is_the_installed_one() {
+    google_fixture
+    key_file_stubs
+    run channel_install google-cloud-cli "google-cloud-cli;repo=google"
+    assert_status 0
+    local src dir
+    src="$(cat "${TEST_TMP}/installed-src")"
+    dir="$(dirname "${src}")"
+    assert_eq "${src}" "$(cat "${TEST_TMP}/checked-last")" "the fingerprint is checked on the exact file that is installed"
+    assert_eq 700 "$(cat "${TEST_TMP}/installed-dirmode")" "a private directory, not a shared /tmp path"
+    assert_missing "${dir}" "the key directory is removed afterwards"
+    assert_file_is "${GKEYRING}" $'KEYDATA\nDEARMORED'
+    # a second run gets another, unpredictable directory
+    rm -f "${GKEYRING}" "${GLIST}" "${TEST_TMP}/installed-src"
+    run channel_install google-cloud-cli "google-cloud-cli;repo=google"
+    [[ "$(dirname "$(cat "${TEST_TMP}/installed-src")")" != "${dir}" ]] || fail "the key directory name repeated: ${dir}"
+}
+
+t_apt_repo_refuses_a_dearmored_file_whose_fingerprint_differs_even_when_the_download_matched() {
+    google_fixture
+    key_file_stubs
+    export GPG_BAD_DEARMORED=1
+    run channel_install google-cloud-cli "google-cloud-cli;repo=google"
+    assert_status 1
+    assert_out_has "fingerprint mismatch"
+    assert_missing "${GKEYRING}"
+    assert_missing "${GLIST}"
+    assert_missing "${TEST_TMP}/installed-src"
+    [[ "$(cat "${TEST_TMP}/order")" != *"apt-get"* ]] || fail "apt-get must not run"
+}
+
+t_apt_repo_google_chrome_uses_the_package_own_paths_and_google_s_pinned_signing_key() {
+    google_fixture
+    gpg_says EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796
+    run channel_install google-chrome-stable "google-chrome-stable;repo=google-chrome"
+    assert_status 0
+    assert_file_is "${CLI_APT_KEYRINGS_DIR}/google-chrome.gpg" KEYDATA
+    assert_file_is "${CLI_APT_SOURCES_DIR}/google-chrome.sources" "Types: deb
+URIs: https://dl.google.com/linux/chrome-stable/deb/
+Suites: stable
+Components: main
+Architectures: amd64
+Signed-By: ${CLI_APT_KEYRINGS_DIR}/google-chrome.gpg"
+    [[ "$(cat "${TEST_TMP}/order")" == *"https://dl.google.com/linux/linux_signing_key.pub"* ]] || fail "key not fetched from Google"
+    gpg_says 35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3
+    rm -f "${CLI_APT_SOURCES_DIR}/google-chrome.sources" "${CLI_APT_KEYRINGS_DIR}/google-chrome.gpg"
+    run channel_install google-chrome-stable "google-chrome-stable;repo=google-chrome"
+    assert_status 1
+    assert_out_has "fingerprint mismatch"
+    assert_missing "${CLI_APT_SOURCES_DIR}/google-chrome.sources"
+}
+
 t_apt_repo_google_with_a_different_key_installs_nothing() {
     google_fixture
     printf 'pub:-:2048:1:AAAA:1::::-:::scSC::::::23::0:\nfpr:::::::::DEADBEEF:\n' > "${TEST_TMP}/gpg.out"
@@ -331,6 +404,7 @@ t_apt_repo_google_uninstall_dry_run_keeps_source_and_key() {
 # (@KR@ is the keyring path), written out here on purpose: these pins are what the channel must keep.
 VENDOR_REPOS='claude|claude-desktop|claude-desktop.list|claude-desktop-archive-keyring.asc|31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE|https://downloads.claude.ai/claude-desktop/key.asc|deb [arch=amd64,arm64 signed-by=@KR@] https://downloads.claude.ai/claude-desktop/apt/stable stable main
 1password|1password|1password.sources|1password-archive-keyring.gpg|3FEF9748469ADBE15DA7CA80AC2D62742012EA22|https://downloads.1password.com/linux/keys/1password.asc|Types: deb\nURIs: https://downloads.1password.com/linux/debian/amd64\nSuites: stable\nComponents: main\nArchitectures: amd64\nSigned-By: @KR@
+google-chrome|google-chrome-stable|google-chrome.sources|google-chrome.gpg|EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796|https://dl.google.com/linux/linux_signing_key.pub|Types: deb\nURIs: https://dl.google.com/linux/chrome-stable/deb/\nSuites: stable\nComponents: main\nArchitectures: amd64\nSigned-By: @KR@
 helium|helium-bin|helium.list|helium.gpg|BE677C1989D35EAB2C5F26C9351601AD01D6378E|https://raw.githubusercontent.com/imputnet/helium-linux/main/pubkey.asc|deb [arch=amd64,arm64 signed-by=@KR@] https://pkg.helium.computer/deb stable main
 mozilla|firefox|mozilla.list|packages.mozilla.org.gpg|35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3|https://packages.mozilla.org/apt/repo-signing-key.gpg|deb [signed-by=@KR@] https://packages.mozilla.org/apt mozilla main
 ngrok|ngrok|ngrok.list|ngrok-archive-keyring.gpg|F0271FCF712CF2E39901F1A30E61D3BBAAEE37FE|https://ngrok-agent.s3.amazonaws.com/ngrok.asc|deb [signed-by=@KR@] https://ngrok-agent.s3.amazonaws.com bookworm main
@@ -454,7 +528,7 @@ t_apt_mozilla_writes_its_pin_once_and_replaces_ubuntus_stub_with_downgrades_allo
     gpg_says 35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3
     run channel_install firefox "firefox;repo=mozilla"
     assert_status 0
-    assert_file_is "${CLI_APT_PREFS_DIR}/mozilla-firefox" $'Package: *\nPin: origin packages.mozilla.org\nPin-Priority: 1000'
+    assert_file_is "${CLI_APT_PREFS_DIR}/mozilla-firefox" $'Package: firefox*\nPin: origin packages.mozilla.org\nPin-Priority: 1000'
     assert_eq $'apt-get update\napt-get install -y --allow-downgrades firefox' "$(calls sudo | grep apt-get)"
     echo mine > "${CLI_APT_PREFS_DIR}/mozilla-firefox"
     run channel_install firefox "firefox;repo=mozilla"
@@ -562,9 +636,14 @@ t_apt_uninstall_of_a_package_apt_did_not_install_only_removes_the_repo_files_and
 }
 
 # deb_fixture — a stub curl that "downloads" a .deb, and a sudo that records the file apt was given.
-DEB_SPEC="gitkraken;deb=https://release.gitkraken.com/linux/gitkraken-amd64.deb;arch=amd64"
+DEB_URL="https://release.gitkraken.dev/gkd/production/normal/linux/x64/12.8.0/abc123/gitkraken-amd64.deb"
+
+# sha_of_text TEXT — the sha256 of a file holding TEXT and a newline (what the stubbed downloads write with echo).
+sha_of_text() { printf '%s\n' "$1" > "${TEST_TMP}/sha-ref"; _dl_sha256 "${TEST_TMP}/sha-ref"; }
+
 deb_fixture() {
     apt_fixture
+    DEB_SPEC="gitkraken;deb=${DEB_URL};arch=amd64;sha256-amd64=$(sha_of_text DEB)"
     stub curl 'out=""; while [[ $# -gt 0 ]]; do [[ "$1" == -o ]] && { out="$2"; shift; }; shift; done; echo DEB > "$out"'
     stub sudo 'if [[ "$1 $2" == "apt-get install" ]]; then deb="${@: -1}"; echo "$deb" > "$TEST_TMP/deb-path"; [[ -f "$deb" ]] && cp "$deb" "$TEST_TMP/deb-copy"; fi; exit 0'
 }
@@ -577,8 +656,99 @@ t_apt_deb_is_downloaded_over_pinned_https_installed_as_a_file_and_cleaned_up() {
     [[ "${path}" == */gitkraken-amd64.deb ]] || fail "unexpected install target: ${path}"
     assert_file_is "${TEST_TMP}/deb-copy" DEB
     assert_missing "$(dirname "${path}")"
-    [[ "$(calls curl)" == *"--proto =https --proto-redir =https --tlsv1.2"*"https://release.gitkraken.com/linux/gitkraken-amd64.deb"* ]] \
+    [[ "$(calls curl)" == *"--proto =https --proto-redir =https --tlsv1.2"*"${DEB_URL}"* ]] \
         || fail "wrong download: $(calls curl)"
+}
+
+t_apt_deb_row_without_a_pinned_sha256_is_refused_before_any_download_or_sudo() {
+    deb_fixture
+    local spec
+    for spec in "gitkraken;deb=${DEB_URL};arch=amd64" "gitkraken;deb=${DEB_URL};arch=amd64;sha256-env=GK_SHA" "gitkraken;deb=${DEB_URL};arch=amd64;sha256-amd64=" ; do
+        GK_SHA="$(sha_of_text DEB)" run channel_install gitkraken "${spec}"
+        assert_status 1
+        assert_out_has "needs a pinned sha256"
+        GK_SHA="$(sha_of_text DEB)" run channel_upgrade gitkraken "${spec}"
+        assert_status 1
+    done
+    # a hash for the other architecture does not cover this machine
+    run channel_install gitkraken "gitkraken;deb=${DEB_URL};sha256-arm64=$(sha_of_text DEB)"
+    assert_status 1
+    assert_out_has "No pinned sha256 for this architecture"
+    assert_not_called curl
+    assert_not_called sudo
+}
+
+t_apt_deb_sha256_mismatch_is_refused_without_any_prompt_or_override() {
+    deb_fixture
+    local other
+    other="$(sha_of_text OTHER)"
+    confirm() { echo asked > "${TEST_TMP}/confirm-called"; return 0; }
+    export CLI_ASSUME_YES=1
+    run channel_install gitkraken "gitkraken;deb=${DEB_URL};arch=amd64;sha256-amd64=${other}"
+    assert_status 1
+    assert_out_row gitkraken "Checksum mismatch"
+    assert_out_has "Expected ${other}"
+    assert_out_has "Actual   $(sha_of_text DEB)"
+    assert_missing "${TEST_TMP}/confirm-called"
+    assert_not_called sudo
+    run channel_upgrade gitkraken "gitkraken;deb=${DEB_URL};arch=amd64;sha256-amd64=${other}"
+    assert_status 1
+    assert_missing "${TEST_TMP}/confirm-called"
+    assert_not_called sudo
+}
+
+t_apt_deb_with_the_pinned_sha256_installs_and_uppercase_or_short_pins_are_invalid() {
+    deb_fixture
+    export CLI_CACHE_DIR="${TEST_TMP}/cache"; mkdir -p "${CLI_CACHE_DIR}"
+    run channel_install gitkraken "${DEB_SPEC}"
+    assert_status 0
+    assert_file_is "${CLI_CACHE_DIR}/note-gitkraken" "checksum verified"
+    local bad
+    for bad in "$(sha_of_text DEB | tr 'a-f' 'A-F')" abc123 "$(sha_of_text DEB)0"; do
+        run channel_install gitkraken "gitkraken;deb=${DEB_URL};arch=amd64;sha256-amd64=${bad}"
+        assert_status 1
+        assert_out_has "Invalid sha256"
+    done
+}
+
+t_apt_bump_follows_the_redirect_of_latest_and_rewrites_url_and_hash_only() {
+    deb_fixture
+    local new="https://release.gitkraken.dev/gkd/production/normal/linux/x64/12.9.0/def456/gitkraken-amd64.deb"
+    stub curl 'out=""; w=0; while [[ $# -gt 0 ]]; do case "$1" in -o) out="$2"; shift ;; -w) w=1 ;; esac; shift; done
+if [[ "$w" == 1 ]]; then printf "%s" "'"${new}"'"; exit 0; fi
+echo NEWDEB > "$out"'
+    local spec="${DEB_SPEC};latest=https://release.gitkraken.com/linux/gitkraken-amd64.deb"
+    run _apt_deb_bump "${spec}"
+    assert_status 0
+    assert_eq "gitkraken;deb=${new};arch=amd64;sha256-amd64=$(sha_of_text NEWDEB);latest=https://release.gitkraken.com/linux/gitkraken-amd64.deb" "${OUT}"
+    assert_not_called sudo
+    run _apt_deb_bump "${DEB_SPEC}"
+    assert_status 1
+    assert_out_has "needs deb= and latest="
+}
+
+t_apt_bump_scrapes_the_newest_versioned_url_from_a_page_and_takes_hashes_from_checksums_txt() {
+    deb_fixture
+    stub curl 'out=""; url=""; w=0; while [[ $# -gt 0 ]]; do case "$1" in -o) out="$2"; shift ;; -w) w=1 ;; https://*) url="$1" ;; esac; shift; done
+if [[ "$w" == 1 ]]; then printf "%s" "$url"; exit 0; fi
+case "$url" in
+    */release-notes/) printf "<a href=\"https://d.example/linux/main/amd64/250000/x-amd64.deb?utm=1\">new</a> <a href=\"https://d.example/linux/main/amd64/249122/x-amd64.deb\">old</a>" > "$out" ;;
+    */250000/checksums.txt) printf "%s *x-amd64.deb\n%s *x-arm64.deb\n" '"$(sha_of_text A)"' '"$(sha_of_text B)"' > "$out" ;;
+    *) exit 22 ;;
+esac'
+    local spec old
+    old="$(sha_of_text OLD)"
+    spec="x;deb=https://d.example/linux/main/{arch}/249122/x-{arch}.deb;sha256-amd64=${old};sha256-arm64=${old};latest=https://d.example/release-notes/"
+    run _apt_deb_bump "${spec}"
+    assert_status 0
+    assert_eq "x;deb=https://d.example/linux/main/{arch}/250000/x-{arch}.deb;sha256-amd64=$(sha_of_text A);sha256-arm64=$(sha_of_text B);latest=https://d.example/release-notes/" "${OUT}"
+    # a repo= row (docker-desktop) bumps on any host: the repo needs /etc/os-release and is not loaded for a bump
+    run _apt_deb_bump "x;repo=docker;${spec#x;}"
+    assert_status 0
+    assert_out_has "x;repo=docker;deb=https://d.example/linux/main/{arch}/250000/x-{arch}.deb"
+    stub curl 'exit 22'
+    run _apt_deb_bump "${spec}"
+    assert_status 1
 }
 
 t_apt_deb_with_an_arch_limit_refuses_other_architectures_before_any_download_or_sudo() {
@@ -636,7 +806,8 @@ t_apt_rejects_a_hostile_deb_url_arch_group_service_or_checksum_variable() {
         'x;deb=https://example.org/{arch}/../x.deb' 'x;deb=https://example.org/{evil}.deb' \
         'x;arch=amd64' 'x;deb=https://example.org/x.deb;arch=am d64' \
         'x;group=Bad' 'x;group=-x' 'x;group=a b' 'x;user-service=a b' 'x;user-service=../x' \
-        'x;sha256-env=VAR' 'x;deb=https://example.org/x.deb;sha256-env=lower' 'x;deb=https://example.org/x.deb;sha256-env=A B'; do
+        'x;sha256-amd64=aaaa' 'x;deb=https://example.org/x.deb' 'x;deb=https://example.org/x.deb;sha256-amd64=XYZ' \
+        'x;deb=https://example.org/x.deb;sha256-amd64=ZZ;latest=http://example.org/x' 'x;deb=https://example.org/x.deb;latest=http://example.org/x'; do
         run channel_install x "${spec}"
         assert_status 1
         run channel_uninstall x "${spec}"
@@ -656,7 +827,6 @@ docker_fixture() {
     DOCKER_FPR=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
     printf 'ID=ubuntu\nVERSION_CODENAME=jammy\n' > "${TEST_TMP}/os-release"
     export CLI_OS_RELEASE="${TEST_TMP}/os-release" USER=tester
-    unset DOCKER_DESKTOP_SHA256
     gpg_says "${DOCKER_FPR}"
     stub systemctl 'echo "systemctl $*" >> "$TEST_TMP/order"'
     fix_apt_hooks() { echo fix_apt_hooks >> "${TEST_TMP}/order"; }
@@ -664,7 +834,9 @@ docker_fixture() {
     DKEY="${CLI_APT_KEYRINGS_DIR}/docker.asc"
     ENGINE_PKGS="docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin"
     ENGINE_SPEC="${ENGINE_PKGS};repo=docker;group=docker"
-    DESKTOP_SPEC="docker-desktop;repo=docker;deb=https://desktop.docker.com/linux/main/{arch}/docker-desktop-{arch}.deb;sha256-env=DOCKER_DESKTOP_SHA256;user-service=docker-desktop"
+    # the stubbed curl writes KEYDATA for every download, the .deb included
+    DESKTOP_SHA="$(sha_of_text KEYDATA)"
+    DESKTOP_SPEC="docker-desktop;repo=docker;deb=https://desktop.docker.com/linux/main/{arch}/249122/docker-desktop-{arch}.deb;sha256-amd64=${DESKTOP_SHA};sha256-arm64=${DESKTOP_SHA};user-service=docker-desktop"
 }
 
 # dpkg_pkgs PKG... — a dpkg that reports exactly these packages installed (and answers --print-architecture).
@@ -864,7 +1036,7 @@ t_apt_deb_with_a_repo_adds_the_source_first_substitutes_the_arch_and_enables_the
     assert_exists "${DLIST}"
     local order update dl install path
     order="$(cat "${TEST_TMP}/order")"
-    [[ "${order}" == *"https://desktop.docker.com/linux/main/amd64/docker-desktop-amd64.deb"* ]] || fail "wrong download: ${order}"
+    [[ "${order}" == *"https://desktop.docker.com/linux/main/amd64/249122/docker-desktop-amd64.deb"* ]] || fail "wrong download: ${order}"
     [[ "${order}" == *"--proto =https --proto-redir =https --tlsv1.2"* ]] || fail "download not pinned to https"
     update="$(order_of "sudo apt-get update")"
     dl="$(order_of "docker-desktop-amd64.deb")"
@@ -874,7 +1046,6 @@ t_apt_deb_with_a_repo_adds_the_source_first_substitutes_the_arch_and_enables_the
     path="$(sed -n 's/^sudo apt-get install -y \(.*\.deb\)$/\1/p' "${TEST_TMP}/order")"
     assert_missing "$(dirname "${path}")"
     assert_eq "--user enable docker-desktop" "$(calls systemctl)"
-    assert_out_row docker-desktop "DOCKER_DESKTOP_SHA256 not set - installing an unverified .deb as root"
 }
 
 t_apt_deb_arch_placeholder_follows_the_machine_architecture() {
@@ -882,32 +1053,28 @@ t_apt_deb_arch_placeholder_follows_the_machine_architecture() {
     export DEB_ARCH=arm64
     run channel_install docker-desktop "${DESKTOP_SPEC}"
     assert_status 0
-    [[ "$(cat "${TEST_TMP}/order")" == *"https://desktop.docker.com/linux/main/arm64/docker-desktop-arm64.deb"* ]] || fail "wrong download: $(cat "${TEST_TMP}/order")"
+    [[ "$(cat "${TEST_TMP}/order")" == *"https://desktop.docker.com/linux/main/arm64/249122/docker-desktop-arm64.deb"* ]] || fail "wrong download: $(cat "${TEST_TMP}/order")"
     grep -qE 'sudo apt-get install -y .*/docker-desktop-arm64\.deb$' "${TEST_TMP}/order" || fail "wrong file installed"
 }
 
-t_apt_deb_checksum_from_the_environment_is_verified_before_apt_sees_the_file() {
+t_apt_deb_checksum_is_verified_before_apt_sees_the_file_and_a_mismatch_has_no_override() {
     docker_fixture
-    local want
     export CLI_CACHE_DIR="${TEST_TMP}/cache"; mkdir -p "${CLI_CACHE_DIR}"
-    echo KEYDATA > "${TEST_TMP}/ref"
-    want="$(_dl_sha256 "${TEST_TMP}/ref")"
-    DOCKER_DESKTOP_SHA256="${want}" run channel_install docker-desktop "${DESKTOP_SPEC}"
+    run channel_install docker-desktop "${DESKTOP_SPEC}"
     assert_status 0
     assert_file_is "${CLI_CACHE_DIR}/note-docker-desktop" "checksum verified"
     assert_out_lacks "Checksum verified"
     assert_out_lacks "unverified"
     grep -qE 'sudo apt-get install -y .*\.deb$' "${TEST_TMP}/order" || fail "not installed"
-    rm -f "${CLI_CACHE_DIR}/note-docker-desktop"; : > "${TEST_TMP}/order"
-    DOCKER_DESKTOP_SHA256="$(printf '%s' "${want}" | tr 'a-f' 'A-F')" run channel_install docker-desktop "${DESKTOP_SPEC}"
-    assert_status 0
-    assert_file_is "${CLI_CACHE_DIR}/note-docker-desktop" "checksum verified"
 
     : > "${TEST_TMP}/order"; : > "${TEST_TMP}/calls-systemctl"
-    DOCKER_DESKTOP_SHA256=0000 run channel_install docker-desktop "${DESKTOP_SPEC}"
+    local wrong="${DESKTOP_SPEC//${DESKTOP_SHA}/$(sha_of_text WRONG)}"
+    confirm() { echo asked > "${TEST_TMP}/confirm-called"; return 0; }
+    CLI_ASSUME_YES=1 run channel_install docker-desktop "${wrong}"
     assert_status 1
     assert_out_row docker-desktop "Checksum mismatch"
-    assert_out_has "Expected 0000"
+    assert_out_has "Expected $(sha_of_text WRONG)"
+    assert_missing "${TEST_TMP}/confirm-called"
     ! grep -qE 'sudo apt-get install -y .*\.deb$' "${TEST_TMP}/order" || fail "a .deb with a wrong checksum must never reach apt"
     assert_eq "" "$(calls systemctl)" "no user unit after a refused install"
 }
@@ -931,7 +1098,7 @@ t_apt_deb_upgrade_skips_the_download_while_the_vendors_stamp_is_unchanged() {
     docker_fixture
     stub curl 'echo "curl $*" >> "$TEST_TMP/order"
 if [[ "$*" == *-fsSIL* ]]; then printf "HTTP/2 200\r\netag: \"%s\"\r\ncontent-length: 5\r\n\r\n" "$(cat "$TEST_TMP/etag")"; exit 0; fi
-out=""; while [[ $# -gt 0 ]]; do [[ "$1" == -o ]] && out="$2"; shift; done; echo DEB > "$out"'
+out=""; while [[ $# -gt 0 ]]; do [[ "$1" == -o ]] && out="$2"; shift; done; echo KEYDATA > "$out"'
     echo v1 > "${TEST_TMP}/etag"
     run channel_install docker-desktop "${DESKTOP_SPEC}"
     assert_status 0
@@ -992,7 +1159,7 @@ t_apt_docker_dry_run_reports_every_step_and_changes_nothing() {
     assert_out_has "Would run: sudo usermod -aG docker tester"
     run channel_install docker-desktop "${DESKTOP_SPEC}"
     assert_status 0
-    assert_out_has "Would run: curl --proto =https --proto-redir =https --tlsv1.2 -fsSL -o <deb> https://desktop.docker.com/linux/main/amd64/docker-desktop-amd64.deb"
+    assert_out_has "Would run: curl --proto =https --proto-redir =https --tlsv1.2 -fsSL -o <deb> https://desktop.docker.com/linux/main/amd64/249122/docker-desktop-amd64.deb"
     assert_out_has "Would run: systemctl --user enable docker-desktop"
     dpkg_pkgs docker-ce docker-desktop
     mkdir -p "${CLI_APT_KEYRINGS_DIR}"
@@ -1016,7 +1183,7 @@ t_apt_docker_dry_run_reports_every_step_and_changes_nothing() {
 
 t_apt_a_deb_may_be_combined_with_a_repo() {
     docker_fixture
-    _apt_parse x "x;deb=https://example.org/{arch}/x-{arch}.deb;repo=google" || fail "repo= and deb= must combine"
+    _apt_parse x "x;deb=https://example.org/{arch}/x-{arch}.deb;repo=google;sha256-amd64=$(sha_of_text A)" || fail "repo= and deb= must combine"
     assert_eq "https://example.org/{arch}/x-{arch}.deb" "${APT_DEB}"
     assert_eq google "${APT_REPO}"
 }
@@ -1031,20 +1198,66 @@ npm_fixture() {
 
 t_npm_install_update_uninstall_use_global_commands_with_the_local_prefix_on_linux() {
     npm_fixture
-    run channel_install claude-code "@anthropic-ai/claude-code"
+    run channel_install claude-code "@anthropic-ai/claude-code@2.1.358"
     assert_status 0
-    run channel_upgrade claude-code "@anthropic-ai/claude-code"
+    run channel_upgrade claude-code "@anthropic-ai/claude-code@2.1.358"
     assert_status 0
-    run channel_uninstall claude-code "@anthropic-ai/claude-code"
+    run channel_uninstall claude-code "@anthropic-ai/claude-code@2.1.358"
     assert_status 0
-    assert_eq $'install -g @anthropic-ai/claude-code\nupdate -g @anthropic-ai/claude-code\nuninstall -g @anthropic-ai/claude-code' "$(calls npm)"
-    assert_eq "$(printf 'prefix=%s\n' "${HOME}/.local" "${HOME}/.local" "${HOME}/.local")" "$(cat "${TEST_TMP}/npm-env")"
+    # the upgrade first asks npm which version is installed (ls), and installs the pinned one (never `npm update`)
+    assert_eq $'install -g @anthropic-ai/claude-code@2.1.358\nls -g --depth=0 --json\ninstall -g @anthropic-ai/claude-code@2.1.358\nuninstall -g @anthropic-ai/claude-code' "$(calls npm)"
+    assert_eq "$(printf 'prefix=%s\n' "${HOME}/.local" "${HOME}/.local" "${HOME}/.local" "${HOME}/.local")" "$(cat "${TEST_TMP}/npm-env")"
+}
+
+t_npm_installs_exactly_the_pinned_version_and_refuses_an_unpinned_spec() {
+    npm_fixture
+    run channel_install azurite "azurite"
+    assert_status 1
+    assert_out_has "azurite has no pinned version"
+    run channel_upgrade azurite "azurite;locate=az"
+    assert_status 1
+    assert_not_called npm
+    run channel_install azurite "azurite@3.38.0;locate=az"
+    assert_status 0
+    assert_eq "install -g azurite@3.38.0" "$(calls npm)"
+    # removing a row never needs its pin
+    run channel_uninstall azurite "azurite"
+    assert_status 0
+}
+
+t_npm_upgrade_does_nothing_on_the_pinned_version_and_moves_any_other_version_to_the_pin() {
+    npm_fixture
+    stub npm 'case "$*" in "ls -g --depth=0 --json") printf "{\n \"dependencies\": {\n  \"azurite\": {\n   \"version\": \"%s\"\n  }\n }\n}\n" "$INSTALLED" ;; esac; exit 0'
+    INSTALLED=3.38.0 run channel_upgrade azurite "azurite@3.38.0"
+    assert_status 0
+    assert_eq "ls -g --depth=0 --json" "$(calls npm)"
+    : >"${TEST_TMP}/calls-npm"
+    INSTALLED=3.99.0 run channel_upgrade azurite "azurite@3.38.0"
+    assert_status 0
+    assert_eq $'ls -g --depth=0 --json\ninstall -g azurite@3.38.0' "$(calls npm)"
+}
+
+t_npm_bump_pins_the_newest_registry_version_and_keeps_the_other_options() {
+    npm_fixture
+    stub npm 'case "$1" in view) echo 9.9.9 ;; esac'
+    run _npm_bump "azurite@3.38.0;locate=az"
+    assert_status 0
+    assert_eq "azurite@9.9.9;locate=az" "${OUT}"
+    assert_eq "view azurite version" "$(calls npm)"
+    run _npm_bump "@anthropic-ai/claude-code"
+    assert_eq "@anthropic-ai/claude-code@9.9.9" "${OUT}"
+    stub npm 'echo "not a version"'
+    run _npm_bump "azurite@3.38.0"
+    assert_status 1
+    stub npm 'exit 1'
+    run _npm_bump "azurite@3.38.0"
+    assert_status 1
 }
 
 t_npm_does_not_set_a_prefix_outside_linux() {
     npm_fixture
     stub uname 'echo Darwin'
-    run channel_install opencode "opencode-ai"
+    run channel_install opencode "opencode-ai@1.0.0"
     assert_status 0
     assert_eq "prefix=" "$(cat "${TEST_TMP}/npm-env")"
 }
@@ -1052,12 +1265,13 @@ t_npm_does_not_set_a_prefix_outside_linux() {
 t_npm_package_name_rule() {
     npm_fixture
     local ok bad
-    for ok in opencode-ai azurite @openai/codex @anthropic-ai/claude-code a.b_c-d @s/x.y; do
+    for ok in opencode-ai@1.0.0 azurite@3.38.0 @openai/codex@0.1.2 @anthropic-ai/claude-code@2.1.358 a.b_c-d@10.20.30 @s/x.y@1.0.0-rc.1; do
         run channel_install n "${ok}"
         assert_status 0
     done
-    for bad in "" "-g" "--prefix=/etc" "foo@latest" "foo@1.2.3" "@scope" "@/x" "@scope/" "a/b" "../x" "./x" ".hidden" "_x" \
-        "Foo" "foo bar" '$(id)' "git+https://x/y.git" "https://x/y.tgz" "file:../x" "@a/b/c" "foo*"; do
+    for bad in "" "-g" "--prefix=/etc" "@scope" "@/x" "@scope/" "a/b" "../x" "./x" ".hidden" "_x" \
+        "Foo" "foo bar" '$(id)' "git+https://x/y.git" "https://x/y.tgz" "file:../x" "@a/b/c" "foo*" "Foo@1.0.0" "-g@1.0.0" \
+        "git+https://x/y.git@1.0.0" "foo@@1.0.0" "@1.0.0"; do
         run channel_install n "${bad}"
         assert_status 1
         assert_out_has "Invalid npm package name"
@@ -1065,6 +1279,13 @@ t_npm_package_name_rule() {
         assert_status 1
     done
     assert_eq "6" "$(calls npm | wc -l | tr -d ' ')" "only the 6 valid installs may reach npm"
+    : >"${TEST_TMP}/calls-npm"
+    for bad in "foo@latest" "foo@^1.0.0" "foo@1.0" "foo@1.2.3.4" "foo@v1.0.0" "foo@1.0.0 --ignore-scripts" 'foo@$(id)' "foo@https://x/y.tgz" "foo@file:../x" "foo@1.0.0/x"; do
+        run channel_install n "${bad}"
+        assert_status 1
+        assert_out_has "Invalid npm package version"
+    done
+    assert_not_called npm
 }
 
 t_npm_name_longer_than_214_characters_is_rejected() {
@@ -1077,9 +1298,11 @@ t_npm_name_longer_than_214_characters_is_rejected() {
 t_npm_dry_run_reports_and_runs_nothing() {
     npm_fixture
     MANAGE_DRY_RUN=1
-    run channel_install opencode "opencode-ai"
+    run channel_install opencode "opencode-ai@1.0.0"
     assert_status 0
-    assert_out_has "Would run: npm install -g opencode-ai"
+    assert_out_has "Would run: npm install -g opencode-ai@1.0.0"
+    run channel_upgrade opencode "opencode-ai@1.0.0"
+    assert_out_has "Would run: npm install -g opencode-ai@1.0.0"
     run channel_uninstall opencode "opencode-ai"
     assert_out_has "Would run: npm uninstall -g opencode-ai"
     assert_not_called npm
@@ -1098,9 +1321,9 @@ t_npm_falls_back_to_the_asdf_shims_when_npm_is_not_on_path() {
     mkdir -p "${HOME}/.asdf/shims"
     printf '#!/bin/sh\necho "shim $*" >> "%s/shim-calls"\n' "${TEST_TMP}" > "${HOME}/.asdf/shims/npm"
     chmod +x "${HOME}/.asdf/shims/npm"
-    run channel_install opencode "opencode-ai"
+    run channel_install opencode "opencode-ai@1.0.0"
     assert_status 0
-    assert_file_is "${TEST_TMP}/shim-calls" "shim install -g opencode-ai"
+    assert_file_is "${TEST_TMP}/shim-calls" "shim install -g opencode-ai@1.0.0"
 }
 
 t_npm_honours_asdf_data_dir_for_the_shims() {
@@ -1111,16 +1334,16 @@ t_npm_honours_asdf_data_dir_for_the_shims() {
     mkdir -p "${ASDF_DATA_DIR}/shims"
     printf '#!/bin/sh\necho "shim $*" >> "%s/shim-calls"\n' "${TEST_TMP}" > "${ASDF_DATA_DIR}/shims/npm"
     chmod +x "${ASDF_DATA_DIR}/shims/npm"
-    run channel_install opencode "opencode-ai"
+    run channel_install opencode "opencode-ai@1.0.0"
     assert_status 0
-    assert_file_is "${TEST_TMP}/shim-calls" "shim install -g opencode-ai"
+    assert_file_is "${TEST_TMP}/shim-calls" "shim install -g opencode-ai@1.0.0"
 }
 
 t_npm_fails_with_a_clear_message_when_npm_cannot_be_found() {
     use_channel npm
     stub uname 'echo Linux'
     no_system_npm
-    run channel_install opencode "opencode-ai"
+    run channel_install opencode "opencode-ai@1.0.0"
     assert_status 1
     assert_out_has "npm was not found"
     assert_out_has "nodejs"
@@ -1169,9 +1392,9 @@ EOF'
 t_npm_a_failing_npm_makes_the_channel_fail() {
     npm_fixture
     stub npm 'exit 1'
-    run channel_install opencode "opencode-ai"
+    run channel_install opencode "opencode-ai@1.0.0"
     assert_status 1
-    run channel_upgrade opencode "opencode-ai"
+    run channel_upgrade opencode "opencode-ai@1.0.0"
     assert_status 1
     run channel_uninstall opencode "opencode-ai"
     assert_status 1
@@ -1181,9 +1404,24 @@ t_npm_a_failing_npm_makes_the_channel_fail() {
 
 # ------------------------------------------------------------------------- asdf
 
-# asdf_fixture [VERSION-LINE] — a stub asdf with a nodejs plugin and two versions installed.
+# plugin_repo NAME — a git repo standing for the checked-out plugin at ~/.asdf/plugins/NAME, with two commits:
+# PLUGIN_OLD, then PLUGIN_NEW (HEAD).
+plugin_repo() {
+    local d="${HOME}/.asdf/plugins/$1"
+    mkdir -p "${d}"
+    git -C "${d}" init -q
+    echo 1 >"${d}/v"; git -C "${d}" add v; git -C "${d}" commit -q -m one
+    PLUGIN_OLD="$(git -C "${d}" rev-parse HEAD)"
+    echo 2 >"${d}/v"; git -C "${d}" commit -q -am two
+    PLUGIN_NEW="$(git -C "${d}" rev-parse HEAD)"
+}
+
+# asdf_fixture [VERSION-LINE] — a stub asdf with a nodejs plugin and two versions installed. `plugin update NAME REF`
+# really checks REF out in the plugin repo, as asdf does. NODEJS_SPEC pins the plugin to the tip of its repo.
 asdf_fixture() {
     use_channel asdf
+    plugin_repo nodejs
+    NODEJS_SPEC="nodejs;ref=${PLUGIN_NEW}"
     echo "${1:-asdf version 0.20.2 (revision unknown)}" > "${TEST_TMP}/asdf.version"
     echo nodejs > "${TEST_TMP}/asdf.plugins"
     printf '  24.19.0\n *26.12.1\n' > "${TEST_TMP}/asdf.list"
@@ -1191,7 +1429,9 @@ asdf_fixture() {
     stub asdf '
 case "$1" in
     --version) cat "$TEST_TMP/asdf.version" ;;
-    plugin) [[ "$2" == list ]] && cat "$TEST_TMP/asdf.plugins" ;;
+    plugin)
+        [[ "$2" == list ]] && cat "$TEST_TMP/asdf.plugins"
+        if [[ "$2" == update && -n "${4:-}" && -z "${ASDF_NO_CHECKOUT:-}" ]]; then git -C "$HOME/.asdf/plugins/$3" checkout -q --detach "$4" || exit 1; fi ;;
     list) cat "$TEST_TMP/asdf.list" ;;
     current) cat "$TEST_TMP/asdf.current" ;;
 esac
@@ -1201,47 +1441,99 @@ exit 0'
 t_asdf_install_adds_the_plugin_installs_latest_and_sets_it_globally() {
     asdf_fixture
     : > "${TEST_TMP}/asdf.plugins"
-    run channel_install nodejs "nodejs"
+    run channel_install nodejs "${NODEJS_SPEC}"
     assert_status 0
-    assert_eq $'plugin add nodejs\ninstall nodejs latest\nset -u nodejs latest' "$(mutating asdf)"
+    assert_eq "$(printf 'plugin add nodejs\nplugin update nodejs %s\ninstall nodejs latest\nset -u nodejs latest' "${PLUGIN_NEW}")" "$(mutating asdf)"
 }
 
 t_asdf_install_skips_the_plugin_add_when_the_plugin_exists() {
     asdf_fixture
     printf 'golang\nnodejs\n' > "${TEST_TMP}/asdf.plugins"
-    run channel_install nodejs "nodejs"
+    run channel_install nodejs "${NODEJS_SPEC}"
     assert_status 0
-    assert_eq $'plugin update nodejs\ninstall nodejs latest\nset -u nodejs latest' "$(mutating asdf)"
+    assert_eq "$(printf 'plugin update nodejs %s\ninstall nodejs latest\nset -u nodejs latest' "${PLUGIN_NEW}")" "$(mutating asdf)"
 }
 
 t_asdf_before_the_go_rewrite_uses_asdf_global() {
     asdf_fixture "v0.14.1-9a1d4a5"
-    run channel_install nodejs "nodejs"
+    run channel_install nodejs "${NODEJS_SPEC}"
     assert_status 0
-    assert_eq $'plugin update nodejs\ninstall nodejs latest\nglobal nodejs latest' "$(mutating asdf)"
+    assert_eq "$(printf 'plugin update nodejs %s\ninstall nodejs latest\nglobal nodejs latest' "${PLUGIN_NEW}")" "$(mutating asdf)"
     rm -f "${TEST_TMP}/calls-asdf"
     asdf_fixture "v0.16.0"
-    run channel_upgrade nodejs "nodejs"
-    assert_eq $'plugin update nodejs\ninstall nodejs latest\nset -u nodejs latest' "$(mutating asdf)"
+    run channel_upgrade nodejs "${NODEJS_SPEC}"
+    assert_eq "$(printf 'plugin update nodejs %s\ninstall nodejs latest\nset -u nodejs latest' "${PLUGIN_NEW}")" "$(mutating asdf)"
 }
 
 t_asdf_upgrade_installs_latest_and_sets_it() {
     asdf_fixture
-    run channel_upgrade nodejs "nodejs"
+    run channel_upgrade nodejs "${NODEJS_SPEC}"
     assert_status 0
-    assert_eq $'plugin update nodejs\ninstall nodejs latest\nset -u nodejs latest' "$(mutating asdf)"
+    assert_eq "$(printf 'plugin update nodejs %s\ninstall nodejs latest\nset -u nodejs latest' "${PLUGIN_NEW}")" "$(mutating asdf)"
 }
 
 t_asdf_repo_option_is_passed_to_plugin_add_only_for_a_missing_plugin() {
     asdf_fixture
     : > "${TEST_TMP}/asdf.plugins"
-    run channel_install terraform "terraform;repo=https://github.com/asdf-community/asdf-hashicorp.git"
+    plugin_repo terraform
+    local spec="terraform;repo=https://github.com/asdf-community/asdf-hashicorp.git;ref=${PLUGIN_NEW}"
+    run channel_install terraform "${spec}"
     assert_status 0
-    assert_eq $'plugin add terraform https://github.com/asdf-community/asdf-hashicorp.git\ninstall terraform latest\nset -u terraform latest' "$(mutating asdf)"
+    assert_eq "$(printf 'plugin add terraform https://github.com/asdf-community/asdf-hashicorp.git\nplugin update terraform %s\ninstall terraform latest\nset -u terraform latest' "${PLUGIN_NEW}")" "$(mutating asdf)"
     rm -f "${TEST_TMP}/calls-asdf"
     printf 'terraform\n' > "${TEST_TMP}/asdf.plugins"
-    run channel_upgrade terraform "terraform;repo=https://github.com/asdf-community/asdf-hashicorp.git"
-    assert_eq $'plugin update terraform\ninstall terraform latest\nset -u terraform latest' "$(mutating asdf)"
+    run channel_upgrade terraform "${spec}"
+    assert_eq "$(printf 'plugin update terraform %s\ninstall terraform latest\nset -u terraform latest' "${PLUGIN_NEW}")" "$(mutating asdf)"
+}
+
+t_asdf_plugin_ends_at_the_pinned_commit_not_its_tip() {
+    asdf_fixture
+    local d="${HOME}/.asdf/plugins/nodejs"
+    run channel_install nodejs "nodejs;ref=${PLUGIN_OLD}"
+    assert_status 0
+    assert_eq "${PLUGIN_OLD}" "$(git -C "${d}" rev-parse HEAD)" "plugin at the pinned commit"
+    assert_eq "" "$(git -C "${d}" symbolic-ref -q HEAD || true)" "detached"
+    run channel_upgrade nodejs "nodejs;ref=${PLUGIN_NEW}"
+    assert_status 0
+    assert_eq "${PLUGIN_NEW}" "$(git -C "${d}" rev-parse HEAD)" "moved to the new pin"
+}
+
+t_asdf_refuses_a_spec_without_a_full_commit_sha_before_running_asdf() {
+    asdf_fixture
+    local bad
+    for bad in "nodejs" "nodejs;repo=https://github.com/asdf-vm/asdf-nodejs.git" "nodejs;ref=master" "nodejs;ref=${PLUGIN_NEW:0:12}" "nodejs;ref=${PLUGIN_NEW}0" "nodejs;ref=--force"; do
+        run channel_install nodejs "${bad}"
+        assert_status 1
+        assert_out_has "ref=<40-hex commit sha>"
+        run channel_upgrade nodejs "${bad}"
+        assert_status 1
+    done
+    assert_eq "" "$(mutating asdf)"
+}
+
+t_asdf_fails_before_installing_when_the_plugin_is_not_at_the_pinned_commit_afterwards() {
+    asdf_fixture
+    ASDF_NO_CHECKOUT=1 run channel_install nodejs "nodejs;ref=${PLUGIN_OLD}"
+    assert_status 1
+    assert_out_has "not the pinned ${PLUGIN_OLD}"
+    [[ "$(calls asdf)" != *"install nodejs latest"* ]] || fail "a runtime was installed from an unpinned plugin"
+    run channel_install nodejs "nodejs;ref=$(printf '5%.0s' {1..40})"
+    assert_status 1
+    [[ "$(calls asdf)" != *"install nodejs latest"* ]] || fail "a runtime was installed from an unpinned plugin"
+}
+
+t_asdf_bump_pins_the_tip_of_the_plugin_repo_and_needs_a_repo() {
+    asdf_fixture
+    stub git 'case "$*" in "ls-remote -- https://github.com/asdf-vm/asdf-nodejs.git HEAD") printf "%s\tHEAD\n" "'"$(printf '6%.0s' {1..40})"'" ;; *) exit 1 ;; esac'
+    hash -r   # plugin_repo already ran the real git: forget its cached path
+    run _asdf_bump "nodejs;repo=https://github.com/asdf-vm/asdf-nodejs.git;ref=0"
+    assert_status 0
+    assert_eq "nodejs;repo=https://github.com/asdf-vm/asdf-nodejs.git;ref=$(printf '6%.0s' {1..40})" "${OUT}"
+    run _asdf_bump "nodejs;ref=0"
+    assert_status 1
+    assert_out_has "has no repo="
+    run _asdf_bump "nodejs;repo=https://example.test/x.git;ref=0"
+    assert_status 1
 }
 
 t_asdf_rejects_a_repo_that_is_not_an_https_url() {
@@ -1280,11 +1572,12 @@ t_asdf_dry_run_only_reads() {
     MANAGE_DRY_RUN=1
     local op
     for op in install upgrade uninstall; do
-        run "channel_${op}" nodejs "nodejs"
+        run "channel_${op}" nodejs "${NODEJS_SPEC}"
         assert_status 0
     done
-    run channel_install nodejs "nodejs"
+    run channel_install nodejs "${NODEJS_SPEC}"
     assert_out_has "Would run: asdf plugin add nodejs"
+    assert_out_has "Would run: asdf plugin update nodejs ${PLUGIN_NEW}"
     assert_out_has "Would run: asdf install nodejs latest"
     assert_out_has "Would run: asdf set -u nodejs latest"
     assert_eq "" "$(mutating asdf)"
@@ -1324,7 +1617,7 @@ case "$1" in
     install) exit 1 ;;
 esac
 exit 0'
-    run channel_install nodejs "nodejs"
+    run channel_install nodejs "${NODEJS_SPEC}"
     assert_status 1
     [[ "$(calls asdf)" != *"set -u"* ]] || fail "asdf set ran after a failed install"
 }
@@ -1340,7 +1633,7 @@ t_asdf_rejects_an_invalid_plugin_name_and_a_missing_asdf() {
     PATH="${STUB_DIR}:/usr/bin:/bin"
     rm -f "${STUB_DIR}/asdf"
     ! command -v asdf &>/dev/null || skip "asdf is in /usr/bin"
-    run channel_install nodejs "nodejs"
+    run channel_install nodejs "${NODEJS_SPEC}"
     assert_status 1
     assert_out_has "asdf was not found"
     ! channel_installed nodejs "nodejs" || fail "no asdf: not installed"

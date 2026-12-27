@@ -10,17 +10,17 @@
 atom-material-icons-rider|jetbrains-plugin|com.mallowigi;ide=Rider
 atom-material-icons-webstorm|jetbrains-plugin|com.mallowigi;ide=WebStorm
 claude|apt|claude-desktop;repo=claude
-docker-desktop|apt|docker-desktop;repo=docker;deb=https://desktop.docker.com/linux/main/{arch}/docker-desktop-{arch}.deb;sha256-env=DOCKER_DESKTOP_SHA256;user-service=docker-desktop
+docker-desktop|apt|docker-desktop;repo=docker;deb=https://desktop.docker.com/linux/main/{arch}/249122/docker-desktop-{arch}.deb;sha256-amd64=fb26576409a815f89f5e3ecb2fcb9988dbd371dc989870b7582c74af6ef5e06c;sha256-arm64=15cf470bf21dc209bf2cdf97c37cb9e76cb5535e4307673c077abecf2aeae83a;latest=https://docs.docker.com/desktop/release-notes/;user-service=docker-desktop
 docker-engine|apt|docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin;repo=docker;group=docker;locate=docker
 firefox|apt|firefox;repo=mozilla
 flameshot|apt|flameshot
 ghostty|apt|ghostty;optional
-gitkraken|apt|gitkraken;deb=https://release.gitkraken.com/linux/gitkraken-amd64.deb;arch=amd64
-google-chrome|apt|google-chrome-stable;deb=https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb;arch=amd64
+gitkraken|apt|gitkraken;deb=https://release.gitkraken.dev/gkd/production/normal/linux/x64/12.8.0/3NVbjuHg2UKgMKOD5JXzqMG7CpX/gitkraken-amd64.deb;arch=amd64;sha256-amd64=ff67f1afa490e2c02b98f3687f0554bb7be3b64fb4a3b9cd68288b2c66bf802a;latest=https://release.gitkraken.com/linux/gitkraken-amd64.deb
+google-chrome|apt|google-chrome-stable;repo=google-chrome;optional
 helium-browser|apt|helium-bin;repo=helium
-herdr-app|vendor-script|https://releases.herdr.dev/app/install.sh;remove=~/.local/share/herdr-app,~/.local/bin/herdr-app,~/.local/share/applications/herdr-app.desktop,~/.local/share/icons/hicolor/scalable/apps/herdr-app.svg
-jetbrains-toolbox|app-tarball|https://data.services.jetbrains.com/products/releases?code=TBA&latest=true&type=release;title=JetBrains Toolbox;dir=jetbrains-toolbox;bin=bin/jetbrains-toolbox;strip=1;version=bin/build.txt;feed=.TBA[0].downloads.{arch};desktop=bin/jetbrains-toolbox.desktop;note=Launch it once from your app menu — Toolbox sets up its own autostart entry, icon, and jetbrains:// URI handler on first run.;amd64=linux;arm64=linuxARM64
-postman|app-tarball|https://dl.pstmn.io/download/latest/{arch};title=Postman;dir=Postman;bin=Postman;icon=app/resources/app/assets/icon.png;version=app/resources/app/package.json;amd64=linux64;arm64=linux_arm64
+herdr-app|vendor-script|https://releases.herdr.dev/app/install.sh;sha256=b636d66cf54eb42e16e47fb2be419a9ff2ded0dc1ecc3db46fb2cc193dda92c2;remove=~/.local/share/herdr-app,~/.local/bin/herdr-app,~/.local/share/applications/herdr-app.desktop,~/.local/share/icons/hicolor/scalable/apps/herdr-app.svg
+jetbrains-toolbox|app-tarball|https://download.jetbrains.com/toolbox/jetbrains-toolbox-{release}{arch}.tar.gz;title=JetBrains Toolbox;dir=jetbrains-toolbox;bin=bin/jetbrains-toolbox;strip=1;version=bin/build.txt;release=3.10.2.90612;release-feed=https://data.services.jetbrains.com/products/releases?code=TBA&latest=true&type=release;release-key=.TBA[0].build;desktop=bin/jetbrains-toolbox.desktop;note=Launch it once from your app menu — Toolbox sets up its own autostart entry, icon, and jetbrains:// URI handler on first run.;amd64=;arm64=-arm64;sha256-amd64=c63fb5a1cf2e18b3b246d653709a87d58a182b47fda04d700ebde07bf8abf057;sha256-arm64=eb55133c46b35fd8ab95b95c92d97b9342657780f5b6dec57dd84a54baa85810
+postman|app-tarball|https://dl.pstmn.io/download/version/{release}/{arch};title=Postman;dir=Postman;bin=Postman;icon=app/resources/app/assets/icon.png;version=app/resources/app/package.json;release=12.42.3;release-feed=https://dl.pstmn.io/api/version/latest;release-key=.version;amd64=linux64;arm64=linux_arm64;sha256-amd64=3bd63d88a725eef8aa7a9ffde339da18a3af4905ae675eed4eb34deb20d94534;sha256-arm64=8c2baf68c5ef5fb23ded6d5156af22bb3ec586b984637d7e539b780cfb9431de
 solaar|apt|solaar
 visual-studio-code|apt|code;repo=vscode;locate=code
-zed|vendor-script|https://zed.dev/install.sh;reinstall;latest=https://cloud.zed.dev/releases/stable/latest/asset?asset=zed&os=linux&arch={machine};remove=~/.local/zed.app,~/.local/bin/zed,~/.local/share/applications/dev.zed.Zed.desktop
+zed|vendor-script|https://zed.dev/install.sh;sha256=c42e96c9e3da1fae61ac11b0922ad033e8fcac3c34b44303805ad3796081b502;reinstall;tag=v1.33.0;bundle=https://github.com/zed-industries/zed/releases/download/{tag}/zed-linux-{machine}.tar.gz;bundle-env=ZED_BUNDLE_PATH;sha256-amd64=6faf1458d6b77315b9db8d1e5d2ce8d38bf0b0ed31b70d546abc040760da3eba;sha256-arm64=c5070589df922cdad12f247d2da66229a79baf648961171fcf6bd4e5b463158f;remove=~/.local/zed.app,~/.local/bin/zed,~/.local/share/applications/dev.zed.Zed.desktop

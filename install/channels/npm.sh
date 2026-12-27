@@ -1,15 +1,37 @@
 #!/usr/bin/env bash
 # npm channel for run-manifest.sh, sourced in a subshell by cli_dispatch (never executed).
-# spec: an explicit npm package name, e.g. "opencode-ai" or "@anthropic-ai/claude-code".
+# spec: an explicit npm package name pinned to a version, e.g. "azurite@3.38.0" or "@anthropic-ai/claude-code@2.1.358".
+# --install and --upgrade install exactly that version (`npm install -g <name>@<version>`); `run-manifest.sh --bump`
+# moves it to the registry's newest (_npm_bump). A spec without the version is refused.
 # On Linux the global prefix is fixed to ~/.local, so globals survive asdf node version bumps.
 
-# _npm_parse NAME SPEC — set NPM_PKG from SPEC; return 1 unless it is a plain package name
-# (optionally @scope/name): lowercase letters, digits, ".", "-", "_", no version, URL or path.
+# _npm_parse NAME SPEC — set NPM_PKG (the package name) and NPM_VERSION (the pinned version, empty when the spec has
+# none) from SPEC; return 1 unless the name is a plain package name (optionally @scope/name): lowercase letters,
+# digits, ".", "-", "_", no URL or path, and the version, when given, is a plain semver.
 _npm_parse() {
     local name_re='^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$'
-    NPM_PKG="$(spec_main "$2")"
+    local version_re='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' main
+    main="$(spec_main "$2")"
+    NPM_PKG="${main}"
+    NPM_VERSION=""
+    if [[ "${main}" =~ ^(.+[^@])@([^@]+)$ ]]; then
+        NPM_PKG="${BASH_REMATCH[1]}"
+        NPM_VERSION="${BASH_REMATCH[2]}"
+    fi
     if [[ "${#NPM_PKG}" -gt 214 ]] || ! [[ "${NPM_PKG}" =~ ${name_re} ]]; then
         error "Invalid npm package name: $(printf '%q' "${NPM_PKG}")"
+        return 1
+    fi
+    if [[ -n "${NPM_VERSION}" ]] && ! [[ "${NPM_VERSION}" =~ ${version_re} ]]; then
+        error "Invalid npm package version: $(printf '%q' "${NPM_VERSION}")"
+        return 1
+    fi
+}
+
+# _npm_pinned — fail with an error unless the spec carried a version.
+_npm_pinned() {
+    if [[ -z "${NPM_VERSION}" ]]; then
+        error "npm: ${NPM_PKG} has no pinned version (name@version); run run-manifest.sh --bump"
         return 1
     fi
 }
@@ -43,14 +65,37 @@ channel_installed() {
 
 channel_install() {
     _npm_parse "$1" "$2" || return 1
+    _npm_pinned || return 1
     _npm_prepare || return 1
-    cli_run npm install -g "${NPM_PKG}" || return 1
+    cli_run npm install -g "${NPM_PKG}@${NPM_VERSION}" || return 1
 }
 
+# channel_upgrade NAME SPEC — install the pinned version (npm install -g <name>@<version> also moves down or up to
+# it), unless that version is the installed one.
 channel_upgrade() {
     _npm_parse "$1" "$2" || return 1
+    _npm_pinned || return 1
     _npm_prepare || return 1
-    cli_run npm update -g "${NPM_PKG}" || return 1
+    if [[ "${MANAGE_DRY_RUN:-0}" -eq 0 && "$(channel_check "$1" "$2" 2>/dev/null)" == "${NPM_VERSION}" ]]; then
+        return 0
+    fi
+    cli_run npm install -g "${NPM_PKG}@${NPM_VERSION}" || return 1
+}
+
+# _npm_bump SPEC — print SPEC with the version of the newest release on the registry (`npm view <name> version`).
+_npm_bump() {
+    local version
+    _npm_parse bump "$1" || return 1
+    command -v npm >/dev/null 2>&1 || { _npm_prepare || return 1; }
+    version="$(npm view "${NPM_PKG}" version)" || {
+        error "npm: could not read the newest version of ${NPM_PKG}" >&2
+        return 1
+    }
+    if ! [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+        error "npm: unexpected version for ${NPM_PKG}: $(printf '%q' "${version}")" >&2
+        return 1
+    fi
+    printf '%s@%s%s\n' "${NPM_PKG}" "${version}" "${1#"$(spec_main "$1")"}"
 }
 
 channel_uninstall() {

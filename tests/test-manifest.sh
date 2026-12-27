@@ -412,6 +412,130 @@ t_uninstall_and_install_on_debian_need_sudo_but_a_dry_run_does_not() {
     assert_status 0
 }
 
+# ---------------------------------------------------------------- --bump
+
+# pinned_channel NAME — a channel with a bump hook: its spec's v=<n> moves to <n>+1 (a row with "failbump" fails);
+# install, upgrade and uninstall only log, so a bump that installed anything shows in $CLI_LOG.
+pinned_channel() {
+    stub_channel "$1"
+    cat >>"${CLI_CHANNELS_DIR}/$1.sh" <<'EOF'
+_pinned_bump() {
+    local spec="$1" v
+    [[ "${spec}" != *failbump* ]] || return 1
+    v="$(spec_opt "${spec}" v)" || return 1
+    spec_set "${spec}" v "$((v + 1))"
+}
+EOF
+    sed -i.bak "s/^_pinned_bump/_${1//-/_}_bump/" "${CLI_CHANNELS_DIR}/$1.sh" && rm -f "${CLI_CHANNELS_DIR}/$1.sh.bak"
+}
+
+t_spec_set_replaces_an_option_in_place_or_appends_it() {
+    load_function "${RUN_CLI}" spec_main
+    load_function "${RUN_CLI}" spec_opt
+    load_function "${RUN_CLI}" spec_set
+    assert_eq "a/b;tag=2;x=1;y" "$(spec_set 'a/b;tag=1;x=1;y' tag 2)"
+    assert_eq "a/b;x=1;tag=2" "$(spec_set 'a/b;x=1' tag 2)"
+    assert_eq "a/b;tag=2" "$(spec_set 'a/b' tag 2)"
+    assert_eq "a/b;amd64=;tag=2;arm64=-arm64" "$(spec_set 'a/b;amd64=;tag=1;arm64=-arm64' tag 2)"
+    assert_eq "a/b;sha256-amd64=2;sha256=x" "$(spec_set 'a/b;sha256-amd64=1;sha256=x' sha256-amd64 2)"
+}
+
+t_bump_rewrites_the_pins_in_both_os_manifests_prints_the_diff_and_installs_nothing() {
+    setup_cli; as_macos; pinned_channel pinned
+    manifest '# keep this comment' 'a|pinned|a;v=1|pinned|a;v=5' 'b|brew|b|apt|b' '' 'c|pinned|c;x;v=9|-|'
+    run "${RUN_CLI}" --bump
+    assert_status 0
+    assert_out_has "-a|pinned|a;v=1"
+    assert_out_has "+a|pinned|a;v=2"
+    assert_file_is "${CLI_MANIFEST_DIR}/macos.cli.manifest" $'# keep this comment\na|pinned|a;v=2\nb|brew|b\n\nc|pinned|c;x;v=10'
+    assert_file_is "${CLI_MANIFEST_DIR}/debian.cli.manifest" $'# keep this comment\na|pinned|a;v=6\nb|apt|b'
+    assert_eq "" "$(<"${CLI_LOG}")" "no channel action ran"
+    assert_eq "" "$(ls -A "${CLI_STATE}")" "nothing installed"
+}
+
+t_bump_reports_that_nothing_changed_when_every_pin_is_current() {
+    setup_cli; as_macos; stub_channel pinned
+    manifest 'a|pinned|a;v=1|-|'
+    printf '_pinned_bump() { printf "%%s\\n" "$1"; }\n' >>"${CLI_CHANNELS_DIR}/pinned.sh"
+    run "${RUN_CLI}" --bump
+    assert_status 0
+    assert_out_has "Every pin is already the newest"
+    assert_file_is "${CLI_MANIFEST_DIR}/macos.cli.manifest" 'a|pinned|a;v=1'
+}
+
+t_bump_only_touches_the_named_rows_and_dry_run_writes_nothing() {
+    setup_cli; as_macos; pinned_channel pinned
+    manifest 'a|pinned|a;v=1|-|' 'b|pinned|b;v=1|-|'
+    run "${RUN_CLI}" --bump --only b --dry-run
+    assert_status 0
+    assert_out_has "+b|pinned|b;v=2"
+    assert_out_lacks "+a|pinned"
+    assert_out_has "Would rewrite"
+    assert_file_is "${CLI_MANIFEST_DIR}/macos.cli.manifest" $'a|pinned|a;v=1\nb|pinned|b;v=1'
+    run "${RUN_CLI}" --bump --only b
+    assert_status 0
+    assert_file_is "${CLI_MANIFEST_DIR}/macos.cli.manifest" $'a|pinned|a;v=1\nb|pinned|b;v=2'
+}
+
+t_bump_keeps_the_old_pin_of_a_row_whose_lookup_fails_bumps_the_others_and_exits_1() {
+    setup_cli; as_macos; pinned_channel pinned
+    manifest 'a|pinned|a;v=1;failbump|-|' 'b|pinned|b;v=1|-|' 'c|brew|c|-|'
+    run "${RUN_CLI}" --bump
+    assert_status 1
+    assert_out_has "a: could not look up the newest pin"
+    assert_out_has "Not bumped: a"
+    assert_file_is "${CLI_MANIFEST_DIR}/macos.cli.manifest" $'a|pinned|a;v=1;failbump\nb|pinned|b;v=2\nc|brew|c'
+}
+
+t_bump_writes_through_a_link_to_the_checkout_and_keeps_the_link() {
+    setup_cli; as_macos; pinned_channel pinned
+    manifest 'a|pinned|a;v=1|-|'
+    mv "${CLI_MANIFEST_DIR}" "${TEST_TMP}/checkout-install"
+    ln -s "${TEST_TMP}/checkout-install" "${CLI_MANIFEST_DIR}"
+    run "${RUN_CLI}" --bump
+    assert_status 0
+    assert_file_is "${TEST_TMP}/checkout-install/macos.cli.manifest" 'a|pinned|a;v=2'
+    assert_symlink "${CLI_MANIFEST_DIR}" "${TEST_TMP}/checkout-install"
+    assert_out_has "${TEST_TMP}/checkout-install/macos.cli.manifest"
+}
+
+t_bump_with_gui_acts_on_the_gui_manifests_only() {
+    setup_cli; as_macos; pinned_channel pinned
+    manifest 'a|pinned|a;v=1|-|'
+    printf '%s\n' 'g|pinned|g;v=1' >"${CLI_MANIFEST_DIR}/macos.gui.manifest"
+    printf '%s\n' 'g|pinned|g;v=1' >"${CLI_MANIFEST_DIR}/debian.gui.manifest"
+    run "${RUN_CLI}" --bump --gui
+    assert_status 0
+    assert_file_is "${CLI_MANIFEST_DIR}/macos.gui.manifest" 'g|pinned|g;v=2'
+    assert_file_is "${CLI_MANIFEST_DIR}/debian.gui.manifest" 'g|pinned|g;v=2'
+    assert_file_is "${CLI_MANIFEST_DIR}/macos.cli.manifest" 'a|pinned|a;v=1'
+}
+
+t_bump_asks_the_apt_channel_only_for_deb_rows_and_leaves_channels_without_a_hook_alone() {
+    setup_cli; as_macos; stub_channel apt; stub_channel npm
+    cat >>"${CLI_CHANNELS_DIR}/apt.sh" <<'EOF'
+_apt_deb_bump() { spec_set "$1" sha 2; }
+EOF
+    manifest 'a|-||apt|a;deb=https://example.test/a.deb;sha=1' 'b|-||apt|b' 'c|-||npm|c'
+    : >"${CLI_MANIFEST_DIR}/macos.cli.manifest"
+    stub uname 'echo Darwin'
+    run "${RUN_CLI}" --bump
+    assert_status 0
+    assert_file_is "${CLI_MANIFEST_DIR}/debian.cli.manifest" $'a|apt|a;deb=https://example.test/a.deb;sha=2\nb|apt|b\nc|npm|c'
+}
+
+t_bump_is_not_combined_with_other_modes_or_the_apt_only_flags() {
+    setup_cli; as_macos
+    manifest 'a|brew|a|-|'
+    run "${RUN_CLI}" --bump --install
+    assert_status 1
+    run "${RUN_CLI}" --bump --skip-pkg-manager
+    assert_status 1
+    run "${RUN_CLI}" --bump --refresh-keys
+    assert_status 1
+    assert_eq "" "$(<"${CLI_LOG}")"
+}
+
 # ---------------------------------------------------------------- --check
 
 t_check_prints_name_channel_and_version() {

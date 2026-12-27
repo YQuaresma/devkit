@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # github-release channel for run-manifest.sh, sourced in a subshell by cli_dispatch (never executed).
-# spec: "<owner/repo>;amd64=<asset>;arm64=<asset>[;extract=<member>]". "{tag}" in an asset name is
-# the release tag, "{version}" the tag without a leading "v" (gitleaks_{version}_linux_x64.tar.gz for tag v8.30.1).
+# spec: "<owner/repo>;tag=<tag>;amd64=<asset>;arm64=<asset>;sha256-amd64=<hex>;sha256-arm64=<hex>[;extract=<member>]".
+# "{tag}" in an asset name is the release tag, "{version}" the tag without a leading "v" (gitleaks_{version}_linux_x64.tar.gz
+# for tag v8.30.1). The release is pinned: --install and --upgrade fetch exactly <tag> and refuse a file whose sha256 is
+# not the pinned one (there is no override); `run-manifest.sh --bump` moves the pins (_github_release_bump). In
+# extract=, "{asset}" is the asset name without its .tar.gz/.tgz (a tarball that keeps everything in one directory).
 # The binary lands in ~/.local/bin/<NAME>; no sudo.
 
 # shellcheck source=_download.sh
@@ -15,7 +18,7 @@ _ghr_parse() {
     _dl_valid "repository" "${GHR_REPO}" '^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$' || return 1
     GHR_EXTRACT=""
     if GHR_EXTRACT="$(spec_opt "$2" extract)"; then
-        _dl_valid "extract member" "${GHR_EXTRACT}" '^[A-Za-z0-9._][A-Za-z0-9._/+-]*$' || return 1
+        _dl_valid "extract member" "${GHR_EXTRACT}" '^[A-Za-z0-9._{][A-Za-z0-9._/+{}-]*$' || return 1
         if [[ "${GHR_EXTRACT}" == *..* ]]; then
             error "Invalid extract member: ${GHR_EXTRACT}" >&2
             return 1
@@ -24,10 +27,10 @@ _ghr_parse() {
     GHR_DEST="${HOME}/.local/bin/${GHR_NAME}"
 }
 
-# _ghr_asset SPEC TAG — print the asset name for this architecture.
+# _ghr_asset SPEC TAG [ARCH] — print the asset name for ARCH (amd64 or arm64; default: this machine's).
 _ghr_asset() {
-    local arch asset
-    arch="$(_dl_arch)" || return 1
+    local arch="${3:-}" asset
+    if [[ -z "${arch}" ]]; then arch="$(_dl_arch)" || return 1; fi
     asset="$(spec_opt "$1" "${arch}")" || {
         error "No ${arch} asset in the spec" >&2
         return 1
@@ -67,17 +70,28 @@ _ghr_extract() {
     tar -xzOf "${archive}" "${found}" >"${out}" || return 1
 }
 
+# _ghr_pins SPEC — set GHR_TAG and GHR_SHA (the pinned sha256 of this machine's asset); fail without the pins.
+_ghr_pins() {
+    local arch
+    GHR_TAG="$(_dl_pin "$1" tag "release tag" "${DL_RE_TAG}")" || return 1
+    arch="$(_dl_arch)" || return 1
+    GHR_SHA="$(_dl_pin "$1" "sha256-${arch}" "sha256 of the ${arch} asset" "${DL_RE_SHA256}")" || return 1
+}
+
 # _ghr_build TAG ASSET BIN ARCHIVE — fetch, verify and place the binary in the temp file BIN,
 # then move it over the destination. Temp files are removed by the caller.
 _ghr_build() {
     local tag="$1" asset="$2" bin="$3" archive="$4"
+    local stem="${asset%.tar.gz}"
+    stem="${stem%.tgz}"
+    GHR_EXTRACT="${GHR_EXTRACT//\{asset\}/${stem}}"
     case "${asset}" in
         *.tar.gz | *.tgz)
             if [[ -z "${GHR_EXTRACT}" ]]; then
                 error "${asset} is a tarball; the spec needs extract=<member>" >&2
                 return 1
             fi
-            _dl_fetch "${GHR_REPO}" "${tag}" "${asset}" "${archive}" || return 1
+            _dl_fetch "${GHR_REPO}" "${tag}" "${asset}" "${archive}" "${GHR_SHA}" || return 1
             _ghr_extract "${archive}" "${bin}" || return 1
             ;;
         *)
@@ -85,7 +99,7 @@ _ghr_build() {
                 error "extract= only applies to .tar.gz assets, not ${asset}" >&2
                 return 1
             fi
-            _dl_fetch "${GHR_REPO}" "${tag}" "${asset}" "${bin}" || return 1
+            _dl_fetch "${GHR_REPO}" "${tag}" "${asset}" "${bin}" "${GHR_SHA}" || return 1
             ;;
     esac
     cli_run chmod 755 "${bin}" || return 1
@@ -119,23 +133,42 @@ channel_installed() {
 }
 
 channel_install() {
-    local tag
     _ghr_parse "$1" "$2" || return 1
-    tag="$(_dl_latest_tag "${GHR_REPO}")" || return 1
-    _ghr_install "$2" "${tag}"
+    _ghr_pins "$2" || return 1
+    _ghr_install "$2" "${GHR_TAG}"
 }
 
+# channel_upgrade NAME SPEC — install the pinned release unless the binary already reports it. It never goes
+# beyond the pin: a newer upstream release reaches the machine only after --bump rewrote the manifest.
 channel_upgrade() {
-    local tag version
+    local version
     _ghr_parse "$1" "$2" || return 1
-    tag="$(_dl_latest_tag "${GHR_REPO}")" || return 1
+    _ghr_pins "$2" || return 1
     if [[ -f "${GHR_DEST}" && -x "${GHR_DEST}" ]]; then
         version="$(_ghr_version)"
-        if [[ "${version}" == *"${tag}"* || "${version}" == *"${tag#v}"* ]]; then
+        if [[ "${version}" == *"${GHR_TAG}"* || "${version}" == *"${GHR_TAG#v}"* ]]; then
             return 0
         fi
     fi
-    _ghr_install "$2" "${tag}"
+    _ghr_install "$2" "${GHR_TAG}"
+}
+
+# _github_release_bump SPEC — print SPEC with tag= set to the latest release and the sha256 of each architecture's
+# asset (from that release's own asset list) in sha256-amd64= / sha256-arm64=. Fails, printing nothing, when the
+# release cannot be read or an asset has no digest. The digests are GitHub's own, taken when this runs: the manifest
+# diff is what gets reviewed, and installs verify against it.
+_github_release_bump() {
+    local spec="$1" repo tag arch asset digest
+    repo="$(spec_main "${spec}")"
+    _dl_valid "repository" "${repo}" '^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$' || return 1
+    tag="$(_dl_latest_tag "${repo}")" || return 1
+    spec="$(spec_set "${spec}" tag "${tag}")"
+    for arch in amd64 arm64; do
+        asset="$(_ghr_asset "${spec}" "${tag}" "${arch}" 2>/dev/null)" || continue
+        digest="$(_dl_digest "${repo}" "${tag}" "${asset}")" || return 1
+        spec="$(spec_set "${spec}" "sha256-${arch}" "${digest}")"
+    done
+    printf '%s\n' "${spec}"
 }
 
 channel_uninstall() {

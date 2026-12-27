@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # download-zip channel for run-manifest.sh, sourced in a subshell by cli_dispatch (never executed).
-# spec: "<owner/repo>;asset=<file>;dest=<dir>" — a release zip unpacked into dest (a leading "~" is
-# $HOME). The files it creates are listed in ~/.local/state/run-manifest/<NAME>.files so uninstall removes
+# spec: "<owner/repo>;tag=<tag>;asset=<file>;sha256=<hex>;dest=<dir>" — a release zip unpacked into dest (a leading "~" is
+# $HOME). The release is pinned: install and upgrade fetch exactly <tag> and refuse a zip whose sha256 is not the pinned
+# one, or that holds a symlink entry or an unsafe path; `run-manifest.sh --bump` moves the pins (_download_zip_bump).
+# The files it creates are listed in ~/.local/state/run-manifest/<NAME>.files so uninstall removes
 # exactly those; the installed release tag is kept in <NAME>.version. No sudo.
 
 # shellcheck source=_download.sh
@@ -46,15 +48,30 @@ _dz_fc_cache() {
     fi
 }
 
+# _dz_pins SPEC — set DZ_TAG and DZ_SHA from the spec's pins; fail without them.
+_dz_pins() {
+    DZ_TAG="$(_dl_pin "$1" tag "release tag" "${DL_RE_TAG}")" || return 1
+    DZ_SHA="$(_dl_pin "$1" sha256 "sha256 of the zip" "${DL_RE_SHA256}")" || return 1
+}
+
 # _dz_build TAG ZIP LIST NEW — fetch and verify the zip, unpack it, record created files and the tag.
 # LIST and NEW are temp files owned by the caller.
 _dz_build() {
-    local tag="$1" zip="$2" list="$3" new="$4" entry
-    _dl_fetch "${DZ_REPO}" "${tag}" "${DZ_ASSET}" "${zip}" || return 1
+    local tag="$1" zip="$2" list="$3" new="$4" entry modes
+    _dl_fetch "${DZ_REPO}" "${tag}" "${DZ_ASSET}" "${zip}" "${DZ_SHA}" || return 1
     unzip -Z1 "${zip}" >"${list}" || {
         error "Not a readable zip: ${DZ_ASSET}" >&2
         return 1
     }
+    # A symlink entry could later be written through by an `unzip -o`: the zipinfo mode column of one starts with "l".
+    modes="$(unzip -Z "${zip}")" || {
+        error "Not a readable zip: ${DZ_ASSET}" >&2
+        return 1
+    }
+    if grep -q '^l' <<<"${modes}"; then
+        error "${DZ_ASSET} holds a symbolic link; refusing to unpack it" >&2
+        return 1
+    fi
     # Record what this run creates: files that are new, or that an earlier run already owned.
     while IFS= read -r entry; do
         [[ -n "${entry}" && "${entry}" != */ ]] || continue
@@ -101,20 +118,35 @@ channel_installed() {
 }
 
 channel_install() {
-    local tag
     _dz_parse "$1" "$2" || return 1
-    tag="$(_dl_latest_tag "${DZ_REPO}")" || return 1
-    _dz_install "${tag}"
+    _dz_pins "$2" || return 1
+    _dz_install "${DZ_TAG}"
 }
 
+# channel_upgrade NAME SPEC — install the pinned release unless it is the installed one; never beyond the pin.
 channel_upgrade() {
-    local tag
     _dz_parse "$1" "$2" || return 1
-    tag="$(_dl_latest_tag "${DZ_REPO}")" || return 1
-    if [[ -f "${DZ_FILES}" && -f "${DZ_VERSION}" && "$(<"${DZ_VERSION}")" == "${tag}" ]]; then
+    _dz_pins "$2" || return 1
+    if [[ -f "${DZ_FILES}" && -f "${DZ_VERSION}" && "$(<"${DZ_VERSION}")" == "${DZ_TAG}" ]]; then
         return 0
     fi
-    _dz_install "${tag}"
+    _dz_install "${DZ_TAG}"
+}
+
+# _download_zip_bump SPEC — print SPEC with tag= set to the latest release and sha256= to the zip's digest in that
+# release's own asset list; fails, printing nothing, when either cannot be read.
+_download_zip_bump() {
+    local spec="$1" repo tag asset digest
+    repo="$(spec_main "${spec}")"
+    _dl_valid "repository" "${repo}" '^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$' || return 1
+    asset="$(spec_opt "${spec}" asset)" || {
+        error "No asset= in the spec" >&2
+        return 1
+    }
+    tag="$(_dl_latest_tag "${repo}")" || return 1
+    digest="$(_dl_digest "${repo}" "${tag}" "${asset}")" || return 1
+    spec="$(spec_set "${spec}" tag "${tag}")"
+    spec_set "${spec}" sha256 "${digest}"
 }
 
 # channel_uninstall NAME SPEC — remove exactly the recorded files (never outside dest), then refresh fc-cache.

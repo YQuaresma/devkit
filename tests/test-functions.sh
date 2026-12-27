@@ -7,6 +7,40 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 # shellcheck source=../bin/functions.sh
 source "${BIN_DIR}/functions.sh"
 
+# run_tty TEXT CMD... — run CMD on a pseudo-terminal (confirm declines without one); TEXT is typed
+# once the [y/N] prompt appears.
+run_tty() {
+    need_cmd python3
+    local text="$1"
+    shift
+    cat >"${TEST_TMP}/ptyrun.py" <<'PY'
+import os, pty, sys
+text, argv = sys.argv[1], sys.argv[2:]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(argv[0], argv)
+out, sent = b"", False
+while True:
+    try:
+        data = os.read(fd, 4096)
+    except OSError:
+        break
+    if not data:
+        break
+    out += data
+    if not sent and b"[y/N]" in out:
+        os.write(fd, text.encode())
+        sent = True
+_, status = os.waitpid(pid, 0)
+sys.stdout.buffer.write(out)
+sys.exit(os.WEXITSTATUS(status) if os.WIFEXITED(status) else 1)
+PY
+    # shellcheck disable=SC2034  # read by assert_out_has
+    OUT="$(python3 "${TEST_TMP}/ptyrun.py" "${text}" "$@" 2>&1 | tr -d '\r' | strip_ansi; exit "${PIPESTATUS[0]}")"
+    # shellcheck disable=SC2034  # read by assert_status
+    STATUS=$?
+}
+
 match()   { [[ "$2" =~ $1 ]]; }
 accepts() { match "$1" "$2" || fail "regex should accept [$2]"; }
 rejects() { ! match "$1" "$2" || fail "regex should reject [$2]"; }
@@ -78,22 +112,33 @@ t_usage_header_wraps_command_in_blank_lines() {
 
 # ---------------------------------------------------------------- confirm
 
+# CONFIRM — a fresh shell that sources functions.sh and asks once, so a test controls its stdin.
+CONFIRM=(bash -c 'source "$1"; confirm "Go?"' _ "${BIN_DIR}/functions.sh")
+
 t_confirm_accepts_y_and_yes_in_any_case() {
     local answer
     for answer in y Y yes YES Yes; do
-        run_stdin "${answer}\n" confirm "Go?"
+        run_tty "${answer}"$'\n' "${CONFIRM[@]}"
         assert_status 0
     done
 }
 
 t_confirm_declines_n_empty_and_eof() {
-    run_stdin 'n\n' confirm "Go?";  assert_status 1
-    run_stdin '\n' confirm "Go?";   assert_status 1
-    run confirm "Go?";              assert_status 1   # EOF: unattended runs fail closed
+    run_tty $'n\n' "${CONFIRM[@]}"; assert_status 1
+    run_tty $'\n' "${CONFIRM[@]}"; assert_status 1
+    run "${CONFIRM[@]}";            assert_status 1   # EOF: unattended runs fail closed
+}
+
+t_confirm_declines_a_piped_yes_when_stdin_is_not_a_terminal() {
+    run_stdin 'y\n' "${CONFIRM[@]}"
+    assert_status 1
+    assert_out_lacks "Please answer"
+    run_stdin 'yes\nyes\n' "${CONFIRM[@]}"
+    assert_status 1
 }
 
 t_confirm_reprompts_on_garbage() {
-    run_stdin 'maybe\ny\n' confirm "Go?"
+    run_tty $'maybe\ny\n' "${CONFIRM[@]}"
     assert_status 0
     assert_out_has "Please answer with Y or N"
 }
@@ -257,6 +302,42 @@ t_backup_path_moves_a_symlink_without_following_it() {
     assert_missing "${TEST_TMP}/link"
     assert_symlink "${backup}" real
     assert_file_is "${TEST_TMP}/real" target
+}
+
+t_backup_path_handles_a_name_starting_with_a_dash() {
+    stub date 'echo 20260102030405'
+    cd "${TEST_TMP}" || exit 1
+    echo data > ./-n
+    run backup_path -n
+    assert_status 0
+    assert_eq "-n.bak.20260102030405" "${OUT}"
+    assert_missing "${TEST_TMP}/-n"
+    assert_file_is "${TEST_TMP}/-n.bak.20260102030405" data
+    echo more > ./-n
+    run backup_path -n copy
+    assert_status 0
+    assert_file_is "${TEST_TMP}/-n" more
+    assert_file_is "${TEST_TMP}/${OUT}" more
+}
+
+t_backup_path_never_writes_into_a_directory_that_appears_at_the_destination() {
+    stub date 'echo 20260102030405'
+    echo data > "${TEST_TMP}/f"
+    # a mv that loses the race: the first target name is a directory by the time the move runs
+    stub mv 'for last; do :; done; [ -e "$0.once" ] || { : > "$0.once"; mkdir -p "$last"; exit 0; }; exec /bin/mv "$@"'
+    run backup_path "${TEST_TMP}/f"
+    assert_status 0
+    assert_eq "${TEST_TMP}/f.bak.20260102030405.2" "${OUT}"
+    assert_file_is "${TEST_TMP}/f.bak.20260102030405.2" data
+    [[ -d "${TEST_TMP}/f.bak.20260102030405" && -z "$(ls -A "${TEST_TMP}/f.bak.20260102030405")" ]] || fail "the colliding directory must stay empty"
+}
+
+t_backup_path_fails_when_the_move_fails() {
+    stub date 'echo 20260102030405'
+    echo data > "${TEST_TMP}/f"
+    run backup_path "${TEST_TMP}/missing"
+    assert_status 1
+    assert_exists "${TEST_TMP}/f"
 }
 
 # ---------------------------------------------------------------- Pi-hole helpers

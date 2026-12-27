@@ -311,4 +311,49 @@ t_without_a_devkit_to_hand_off_to_setup_is_not_offered() {
     assert_out_lacks "[y/N]"
 }
 
+# -------------------------------------------------------------- the self-delete
+
+t_a_copy_inside_a_git_work_tree_is_not_deleted() {
+    setup
+    mkdir -p "${HOME}/clone/install"
+    git init -q "${HOME}/clone"
+    cp "${SCRIPT}" "${HOME}/clone/install/initialise.sh"
+    run bash "${HOME}/clone/install/initialise.sh"
+    assert_status 0
+    assert_exists "${HOME}/clone/install/initialise.sh"
+}
+
+t_a_copy_reached_through_the_devkit_links_is_not_deleted() {
+    setup
+    mkdir -p "${HOME}/checkout/install" "${HOME}/.devkit"      # not a git repo: only the ~/.devkit path rule applies
+    : > "${HOME}/checkout/install/run-manifest.sh"
+    cp "${SCRIPT}" "${HOME}/checkout/install/initialise.sh"
+    ln -s "${HOME}/checkout/install" "${HOME}/.devkit/install"
+    run bash "${HOME}/.devkit/install/initialise.sh"
+    assert_status 0
+    assert_exists "${HOME}/checkout/install/initialise.sh"
+}
+
+t_a_piped_run_never_deletes_a_file_named_after_the_shell() {
+    setup
+    mkdir -p "${HOME}/cwd"
+    echo mine > "${HOME}/cwd/bash"
+    run bash -c "cd '${HOME}/cwd' && cat '${SCRIPT}' | bash"
+    assert_status 0
+    assert_file_is "${HOME}/cwd/bash" mine
+}
+
+t_only_a_standalone_download_named_initialise_sh_is_deleted() {
+    setup
+    mkdir -p "${HOME}/dl"
+    cp "${SCRIPT}" "${HOME}/dl/renamed.sh"
+    run bash "${HOME}/dl/renamed.sh"
+    assert_status 0
+    assert_exists "${HOME}/dl/renamed.sh"
+    cp "${SCRIPT}" "${HOME}/dl/initialise.sh"
+    run bash "${HOME}/dl/initialise.sh"
+    assert_status 0
+    assert_missing "${HOME}/dl/initialise.sh"
+}
+
 run_tests "$@"

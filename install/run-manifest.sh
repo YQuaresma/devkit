@@ -3,17 +3,20 @@
 # channel per OS (macOS: Homebrew and friends; Debian: apt, npm and per-tool installers). With --gui it acts on the GUI
 # apps instead: every row of macos.gui.manifest (Homebrew casks) / debian.gui.manifest (vendor apt repos, a downloaded
 # .deb, tarballs and installers).
-# Usage: run-manifest.sh <--install | --uninstall | --upgrade | --list | --check | -h> [--gui] [--only NAME]... [--dry-run]
+# Usage: run-manifest.sh <--install | --uninstall | --upgrade | --list | --check | --bump | -h> [--gui] [--only NAME]... [--dry-run]
 #                        [--skip-pkg-manager] [--refresh-keys]
 #   --install     install each row that is missing (rows marked bootstrap are only verified)
 #   --uninstall   remove each row that is installed (bootstrap rows are never removed)
 #   --upgrade     upgrade each row that is installed (bootstrap rows too)
 #   --gui         act on the GUI apps of this OS instead of the CLI tools
-#   --skip-pkg-manager  with --upgrade: skip the brew/apt rows (sys-update.sh upgrades them already)
+#   --skip-pkg-manager  with --upgrade: skip the brew/apt rows (the dotfiles repo's sys-update.sh upgrades them already)
 #   --refresh-keys  Debian, with --install: fetch, verify and rewrite every vendor apt key and repo file again, even
 #                 for rows that are already installed (after a vendor rotated its signing key)
 #   --list        print the row names for this OS, one per line, in install order
 #   --check       print each row's installed version; exit 1 if any row is missing
+#   --bump        look up the newest upstream version of every pinned row (both OSes' manifests of the tier), rewrite its
+#                 pin in the manifest files of the checkout and print the diff; installs nothing (with --dry-run it
+#                 only prints the diff). --install and --upgrade install exactly the pinned version.
 #   --only NAME   limit the action to that row (repeatable)
 #   --dry-run     report what the action would do, change nothing
 #
@@ -56,6 +59,25 @@ spec_opt() {
         if [[ "${part}" == "${key}="* ]]; then printf '%s\n' "${part#*=}"; return 0; fi
     done
     return 1
+}
+
+# spec_set SPEC KEY VALUE — SPEC with the option KEY=VALUE: replaced in place when SPEC has it, else appended.
+spec_set() {
+    local spec="$1" key="$2" value="$3" part out found=0
+    local -a parts
+    out="$(spec_main "${spec}")"
+    if [[ "${spec}" == *";"* ]]; then
+        IFS=';' read -r -a parts <<<"${spec#*;}"
+        for part in ${parts[@]+"${parts[@]}"}; do
+            if [[ "${part}" == "${key}="* ]]; then
+                part="${key}=${value}"
+                found=1
+            fi
+            out+=";${part}"
+        done
+    fi
+    if [[ "${found}" -eq 0 ]]; then out+=";${key}=${value}"; fi
+    printf '%s\n' "${out}"
 }
 
 # cli_run CMD... — run CMD, or with --dry-run only report it.
@@ -123,8 +145,9 @@ cli_row() { awk -F'|' -v n="$1" '$2 == n { print; exit }' <<<"${CLI_ROWS}"; }
 # The channel is sourced in a subshell, so nothing it defines leaks. `system` is built in. The refresh action
 # is optional: a channel without channel_refresh has nothing to refresh.
 cli_dispatch() {
-    local action="$1" name="$2" channel="$3" spec="$4"
+    local action="$1" name="$2" channel="$3" spec="$4" hook
     if [[ "${channel}" == system ]]; then
+        if [[ "${action}" == bump ]]; then printf '%s\n' "${spec}"; return 0; fi
         "system_${action}" "${name}" "${spec}"
         return
     fi
@@ -135,6 +158,22 @@ cli_dispatch() {
         source "${CLI_CHANNELS_DIR}/${channel}.sh"
         if [[ "${action}" == refresh ]] && ! declare -F channel_refresh >/dev/null; then exit 0; fi
         if [[ "${action}" == foreign ]] && ! declare -F channel_foreign >/dev/null; then exit 1; fi
+        if [[ "${action}" == bump ]]; then
+            # The pin hook of a channel is _<channel>_bump SPEC (dashes become underscores): it prints the spec with
+            # its pins moved to the newest upstream release. The apt channel pins only deb= rows (_apt_deb_bump). A
+            # channel without a hook pins nothing, so its spec is returned as it is.
+            hook="_${channel//-/_}_bump"
+            if ! declare -F "${hook}" >/dev/null; then
+                if [[ "${channel}" == apt ]] && declare -F _apt_deb_bump >/dev/null && spec_opt "${spec}" deb >/dev/null; then
+                    hook=_apt_deb_bump
+                else
+                    printf '%s\n' "${spec}"
+                    exit 0
+                fi
+            fi
+            "${hook}" "${spec}"
+            exit
+        fi
         "channel_${action}" "${name}" "${spec}"
     )
 }
@@ -570,14 +609,74 @@ cli_check() {
     fi
 }
 
+# cli_bump — for each selected row of the macOS and the Debian manifest of this tier (CLI, or GUI with --gui), ask its
+# channel for the spec with the newest upstream pins (cli_dispatch bump), rewrite the row in the manifest file of the
+# checkout (the real path behind a ~/.devkit/install link) and print the diff. Nothing is installed. A row whose lookup
+# fails keeps its old pin and is listed at the end (returns 1). With --dry-run the files stay as they are.
+cli_bump() {
+    local kind=cli os dir file tmp line name channel spec new sel keep failed=() changed=0
+    if [[ "${CLI_GUI}" -eq 1 ]]; then kind=gui; fi
+    dir="$(cd "${CLI_MANIFEST_DIR}" && pwd -P)" || cli_fatal "Manifest directory not found: ${CLI_MANIFEST_DIR}"
+    header "Bumping the pins of the ${CLI_LABEL}..."
+    for os in macos debian; do
+        file="${dir}/${os}.${kind}.manifest"
+        [[ -r "${file}" ]] || continue
+        tmp="$(mktemp)" || return 1
+        while IFS= read -r line || [[ -n "${line}" ]]; do
+            case "${line}" in
+                "" | "#"*)
+                    printf '%s\n' "${line}" >>"${tmp}"
+                    continue
+                    ;;
+            esac
+            IFS='|' read -r name channel spec <<<"${line}"
+            keep=1
+            if [[ ${#MANAGE_ONLY[@]} -gt 0 ]]; then
+                keep=0
+                for sel in "${MANAGE_ONLY[@]}"; do
+                    if [[ "${sel}" == "${name}" ]]; then keep=1; fi
+                done
+            fi
+            if [[ "${keep}" -eq 1 ]]; then
+                if new="$(cli_dispatch bump "${name}" "${channel}" "${spec}")" && [[ -n "${new}" && "${new}" != *"|"* && "${new}" != *$'\n'* ]]; then
+                    line="${name}|${channel}|${new}"
+                else
+                    error "${name}: could not look up the newest pin (${os} ${kind} manifest); the old one stays"
+                    failed+=("${name}")
+                fi
+            fi
+            printf '%s\n' "${line}" >>"${tmp}"
+        done <"${file}"
+        if cmp -s "${file}" "${tmp}"; then
+            rm -f "${tmp}"
+            continue
+        fi
+        changed=1
+        diff -u -L "${file}" -L "${file} (bumped)" "${file}" "${tmp}" || true
+        if [[ "${MANAGE_DRY_RUN}" -eq 1 ]]; then
+            info "Would rewrite ${file}"
+        else
+            # cat keeps the file's mode and, for a link, writes through it
+            cat "${tmp}" >"${file}" || { rm -f "${tmp}"; return 1; }
+        fi
+        rm -f "${tmp}"
+    done
+    if [[ "${changed}" -eq 0 && ${#failed[@]} -eq 0 ]]; then success "Every pin is already the newest"; fi
+    if [[ ${#failed[@]} -gt 0 ]]; then
+        warning "Not bumped: ${failed[*]}"
+        return 1
+    fi
+}
+
 usage() {
-    printf "Usage: %s <--install | --uninstall | --upgrade | --list | --check | -h> [--gui] [--only NAME]... [--dry-run] [--skip-pkg-manager] [--refresh-keys]\n" "$(basename "$0")"
+    printf "Usage: %s <--install | --uninstall | --upgrade | --list | --check | --bump | -h> [--gui] [--only NAME]... [--dry-run] [--skip-pkg-manager] [--refresh-keys]\n" "$(basename "$0")"
     printf "  --install     Install every missing tool (bootstrap tools are only verified)\n"
     printf "  --uninstall   Remove the installed tools (bootstrap tools stay)\n"
     printf "  --upgrade     Upgrade the installed tools\n"
     printf "  --skip-pkg-manager  With --upgrade: leave the brew/apt rows to the system package upgrade\n"
     printf "  --refresh-keys  Debian, with --install: re-verify and rewrite every vendor apt key and repo file, even for installed apps\n"
     printf "  --gui         Act on the GUI apps (macos.gui.manifest / debian.gui.manifest) instead of the CLI tools\n"
+    printf "  --bump        Move every pinned row of both OSes' manifests to the newest upstream release and print the diff; installs nothing\n"
     printf "  --list        Print the tool names for this OS, one per line, in install order\n"
     printf "  --check       Print each tool's installed version; exit 1 if any is missing\n"
     printf "  --only NAME   Limit the action to that tool (repeatable)\n"
@@ -606,7 +705,7 @@ main() {
         if [[ -n "${name}" ]]; then MANAGE_ITEMS+=("${name}"); fi
     done <<<"${CLI_ROWS}"
     # shellcheck disable=SC2034  # read by manage_parse_args in library.sh
-    MANAGE_EXTRA_MODES="check"
+    MANAGE_EXTRA_MODES="check bump"
     manage_parse_args "--skip-pkg-manager --gui --refresh-keys" "$@"
     if manage_flag_given --skip-pkg-manager && [[ "${MANAGE_MODE}" != upgrade ]]; then usage 1; fi
     if manage_flag_given --refresh-keys; then
@@ -617,6 +716,11 @@ main() {
     if [[ "${MANAGE_MODE}" == list ]]; then
         printf '%s\n' ${MANAGE_ITEMS[@]+"${MANAGE_ITEMS[@]}"}
         return 0
+    fi
+
+    if [[ "${MANAGE_MODE}" == bump ]]; then
+        cli_bump
+        return
     fi
 
     if [[ "${pm}" == brew ]]; then

@@ -21,6 +21,14 @@ cask_pkgs() { sed -n 's/^[^#|]*|brew|--cask \([^;]*\).*/\1/p' "${INSTALL_DIR}/ma
 mac_apps() { sed -e '/^#/d' -e '/^$/d' -e 's/|.*//' "${INSTALL_DIR}/macos.gui.manifest"; }
 debian_apps() { sed -e '/^#/d' -e '/^$/d' -e 's/|.*//' "${INSTALL_DIR}/debian.gui.manifest"; }
 
+# stub_pinned_tap — the third-party tap row (orca) checks its tap out at tap-ref= first: `brew --repo` (answered by
+# the brew stubs below) names a tap dir, and git reports that dir already at the manifest's pin.
+stub_pinned_tap() {
+    local ref
+    ref="$(sed -n 's/.*;tap-ref=\([0-9a-f]\{40\}\).*/\1/p' "${INSTALL_DIR}/macos.gui.manifest")"
+    stub git 'case "$*" in *"rev-parse HEAD") echo '"${ref}"' ;; *) exit 0 ;; esac'
+}
+
 # Debian GUI apps in run order: the apt rows by name, then the other channels by channel name (app-tarball:
 # jetbrains-toolbox, postman; jetbrains-plugin: atom-material-icons-rider, atom-material-icons-webstorm; vendor-script: herdr-app, zed).
 DEBIAN_ORDER=$'1password\nclaude\ndocker-desktop\ndocker-engine\nfirefox\nflameshot\nghostty\ngitkraken\ngoogle-chrome\nhelium-browser\nsolaar\nvisual-studio-code\njetbrains-toolbox\npostman\natom-material-icons-rider\natom-material-icons-webstorm\nherdr-app\nzed'
@@ -31,7 +39,8 @@ DEBIAN_INSTALLED="$(printf '%s\n' "${DEBIAN_ORDER}" | grep -vx -e atom-material-
 
 t_macos_install_adopts_only_the_missing_casks() {
     stub uname 'echo Darwin'
-    stub brew '[[ "$1 $2" == "list --cask" ]] && printf "firefox\nzed\n"; exit 0'
+    stub_pinned_tap
+    stub brew '[[ "$1" == --repo ]] && { echo /tap; exit 0; }; [[ "$1 $2" == "list --cask" ]] && printf "firefox\nzed\n"; exit 0'
     run gui --install
     assert_status 0
     assert_out_cols firefox "Already installed" "firefox"
@@ -46,7 +55,9 @@ t_macos_install_adopts_only_the_missing_casks() {
 
 t_macos_install_matches_whole_names_survives_one_failure_and_reports_it() {
     stub uname 'echo Darwin'
+    stub_pinned_tap
     stub brew '
+[[ "$1" == --repo ]] && { echo /tap; exit 0; }
 [[ "$1 $2" == "list --cask" ]] && { printf "visual-studio-code-insiders\n"; exit 0; }
 [[ "${@: -1}" == rectangle ]] && exit 1
 exit 0'
@@ -270,7 +281,15 @@ debian_fixture() {
     export CLI_APT_SOURCES_DIR="${TEST_TMP}/etc/sources.list.d" CLI_APT_KEYRINGS_DIR="${TEST_TMP}/usr/keyrings" \
            CLI_APT_PREFS_DIR="${TEST_TMP}/etc/preferences.d" DPKG_STATE="${TEST_TMP}/dpkg" CLI_ASSUME_YES=1 \
            CLI_OS_RELEASE="${TEST_TMP}/os-release" USER=tester
-    unset DOCKER_DESKTOP_SHA256
+    # The stubbed downloads are "DEB": run against copies of the manifests whose deb rows pin that content's sha256
+    # (the shipped pins are those of the vendors' real packages).
+    local deb_sha manifests="${TEST_TMP}/manifests" f
+    printf 'DEB\n' > "${TEST_TMP}/ref.deb"
+    deb_sha="$(sha256_of "${TEST_TMP}/ref.deb")"
+    mkdir -p "${manifests}"
+    for f in "${INSTALL_DIR}"/*.manifest; do cp "${f}" "${manifests}/"; done
+    sed -E "/^(gitkraken|docker-desktop)\\|/ s/(sha256-(amd64|arm64)=)[0-9a-f]{64}/\\1${deb_sha}/" "${INSTALL_DIR}/debian.gui.manifest" > "${manifests}/debian.gui.manifest"
+    export CLI_MANIFEST_DIR="${manifests}"
     # a zed (or any tool) in the real ~/.local/bin must not look installed inside the sandbox
     PATH="$(printf '%s' "${PATH}" | tr ':' '\n' | grep -v '/\.local/bin$' | paste -sd: -)"
     printf 'ID=ubuntu\nVERSION_CODENAME=noble\n' > "${CLI_OS_RELEASE}"
@@ -346,9 +365,9 @@ case "$url" in
     *microsoft.asc)         key vscode BC528686B50D79E339D3721CEB3E94ADBE1229CF > "$out" ;;
     *repo-signing-key.gpg)  key mozilla 35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3 > "$out" ;;
     *gitkraken-amd64.deb)   echo DEB > "$out" ;;
-    *google-chrome-stable_current_amd64.deb) echo DEB > "$out" ;;
+    *linux_signing_key.pub) key google-chrome EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796 > "$out" ;;
     *download.docker.com/linux/*/gpg) key docker 9DC858229FC7DD38854AE2D88D81803C0EBFCD88 > "$out" ;;
-    *docker-desktop-*.deb)  echo DEB > "$out" ;;
+    *docker-desktop-*.deb)  if [[ -n "${BAD_DEB:-}" ]]; then echo OTHER > "$out"; else echo DEB > "$out"; fi ;;
     *releases*)             cat "$TEST_TMP/feed.json" ;;
     *toolbox.tar.gz)        cp "$TEST_TMP/toolbox.tar.gz" "$out" ;;
     *toolbox.sha256)        cp "$TEST_TMP/toolbox.sha256" "$out" ;;
@@ -391,11 +410,11 @@ t_debian_install_installs_every_app_through_its_channel_in_order() {
     for p in 1password docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin docker-desktop firefox helium-bin code gitkraken ghostty flameshot google-chrome-stable solaar claude-desktop; do
         [[ -e "${DPKG_STATE}/${p}" ]] || fail "package not installed: ${p}"
     done
-    for p in 1password.sources claude-desktop.list docker.sources helium.list mozilla.list vscode.list; do assert_exists "${CLI_APT_SOURCES_DIR}/${p}"; done
+    for p in 1password.sources claude-desktop.list docker.sources google-chrome.sources helium.list mozilla.list vscode.list; do assert_exists "${CLI_APT_SOURCES_DIR}/${p}"; done
     assert_exists "${CLI_APT_KEYRINGS_DIR}/docker.asc"
     sudo_calls | grep -qx 'usermod -aG docker tester' || fail "the user was not added to the docker group: $(sudo_calls)"
     assert_eq "--user enable docker-desktop" "$(calls systemctl)"
-    assert_file_is "${CLI_APT_PREFS_DIR}/mozilla-firefox" $'Package: *\nPin: origin packages.mozilla.org\nPin-Priority: 1000'
+    assert_file_is "${CLI_APT_PREFS_DIR}/mozilla-firefox" $'Package: firefox*\nPin: origin packages.mozilla.org\nPin-Priority: 1000'
     # tarballs and the zed.dev installer
     assert_symlink "${HOME}/.local/bin/jetbrains-toolbox" "${HOME}/Applications/jetbrains-toolbox/bin/jetbrains-toolbox"
     assert_symlink "${HOME}/.local/bin/postman" "${HOME}/Applications/Postman/Postman"
@@ -778,7 +797,7 @@ t_debian_docker_desktop_installs_the_deb_after_the_repo_enables_its_user_unit_an
     run gui --install --only docker-desktop
     assert_status 0
     assert_out_row docker-desktop Installed
-    assert_out_row docker-desktop "DOCKER_DESKTOP_SHA256 not set - installing an unverified .deb as root"
+    assert_out_lacks "unverified"
     [[ -e "${DPKG_STATE}/docker-desktop" ]] || fail "docker-desktop not installed"
     [[ ! -e "${DPKG_STATE}/docker-ce" ]] || fail "the engine is a separate row"
     assert_exists "${CLI_APT_SOURCES_DIR}/docker.sources"
@@ -799,21 +818,21 @@ t_debian_docker_desktop_installs_the_deb_after_the_repo_enables_its_user_unit_an
     assert_eq "" "$(find "${CLI_APT_SOURCES_DIR}" "${CLI_APT_KEYRINGS_DIR}" -type f)" "repo and key removed"
 }
 
-t_debian_docker_desktop_deb_is_checked_against_the_checksum_when_one_is_given() {
+t_debian_docker_desktop_deb_is_always_checked_against_the_pinned_checksum() {
     debian_fixture
-    printf 'DEB\n' > "${TEST_TMP}/ref.deb"
-    DOCKER_DESKTOP_SHA256="$(sha256_of "${TEST_TMP}/ref.deb")" run gui --install --only docker-desktop
+    run gui --install --only docker-desktop
     assert_status 0
     assert_out_has "(checksum verified)"
     assert_out_lacks "Checksum verified"
     assert_out_lacks "unverified"
-    DOCKER_DESKTOP_SHA256="$(sha256_of "${TEST_TMP}/ref.deb")" run gui --upgrade --only docker-desktop
+    run gui --upgrade --only docker-desktop
     assert_status 0
     assert_out_has "(latest, checksum verified)"
     assert_out_lacks "Checksum verified"
     rm -f "${DPKG_STATE}/docker-desktop"
     : > "${TEST_TMP}/sudo-log"; : > "${TEST_TMP}/calls-systemctl"
-    DOCKER_DESKTOP_SHA256=0000 run gui --install --only docker-desktop
+    # a different build under the pinned url is refused even where CLI_ASSUME_YES=1: there is no override
+    BAD_DEB=1 CLI_ASSUME_YES=1 run gui --install --only docker-desktop
     assert_status 1
     assert_out_row docker-desktop "Checksum mismatch"
     assert_out_row docker-desktop "Failed to install - continuing..."
@@ -827,7 +846,7 @@ t_debian_docker_desktop_on_arm64_downloads_the_arm64_deb() {
     export DEB_ARCH=arm64
     run gui --install --only docker-desktop
     assert_status 0
-    [[ "$(calls curl)" == *"https://desktop.docker.com/linux/main/arm64/docker-desktop-arm64.deb"* ]] || fail "wrong download: $(calls curl)"
+    [[ "$(calls curl)" == *"https://desktop.docker.com/linux/main/arm64/"*"/docker-desktop-arm64.deb"* ]] || fail "wrong download: $(calls curl)"
     sudo_calls | grep -qE '^apt-get install -y .*/docker-desktop-arm64\.deb$' || fail "wrong file installed: $(sudo_calls)"
     grep -qx 'Architectures: arm64' "${CLI_APT_SOURCES_DIR}/docker.sources" || fail "wrong architecture in the source"
 }
