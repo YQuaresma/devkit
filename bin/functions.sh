@@ -11,7 +11,6 @@
 #   Regex             REGEX_HOST REGEX_DOMAIN REGEX_USER REGEX_IPV4 REGEX_IPV6
 #   Platform          detect_os require_os fix_apt_hooks key_pin_matches
 #   Files             backup_path
-#   Pi-hole scripts   (only for pi-*.sh) source_trusted_config pi_info
 
 # =============================================================================
 # SECTION: Colors & icons
@@ -131,10 +130,11 @@ usage_header() { printf '\n%bUsage:%b %s\n\n' "${BOLD}" "${RESET}" "$*"; }
 # SECTION: Prompts
 # =============================================================================
 
-# confirm "question" — Y/N prompt, default No. Declines on EOF (no tty), so
-# unattended runs fail closed.
+# confirm "question" — Y/N prompt, default No. Declines unless stdin is a terminal
+# (and on EOF), so unattended runs fail closed even when an answer is piped in.
 confirm() {
     local response prompt
+    [[ -t 0 ]] || return 1
     printf -v prompt '%b%s %s [y/N]: %b' "${BOLD}" "${ICON_POINTER}" "$1" "${RESET}"
     while true; do
         read -r -p "${prompt}" response || return 1
@@ -269,57 +269,24 @@ key_pin_matches() {
 # backup_path PATH [copy] — back PATH up next to itself as PATH.bak.<yyyymmddhhmmss>[.N]
 # and print the backup path. N (2, 3, ...) is added only when the same second repeats,
 # so the unsuffixed name is backup 1 of that second. Moves PATH; "copy" keeps it.
+# Never replaces anything (mv -n / cp -pn), and a name that appears between the check and
+# the move is skipped for the next suffix.
 backup_path() {
     local src="$1" base dest n=1
     base="${src}.bak.$(date +%Y%m%d%H%M%S)"
     dest="${base}"
-    while [[ -e "${dest}" || -L "${dest}" ]]; do
-        n=$((n + 1))
-        dest="${base}.${n}"
+    while :; do
+        while [[ -e "${dest}" || -L "${dest}" ]]; do
+            n=$((n + 1))
+            dest="${base}.${n}"
+        done
+        if [[ "${2:-}" == "copy" ]]; then
+            if cp -pn -- "${src}" "${dest}" 2>/dev/null && [[ -f "${dest}" && ! -L "${dest}" ]]; then break; fi
+        else
+            if mv -n -- "${src}" "${dest}" 2>/dev/null && [[ ( -e "${dest}" || -L "${dest}" ) && ! -e "${src}" && ! -L "${src}" ]]; then break; fi
+        fi
+        # Not done: retry only when someone else took the name meanwhile, else it is a real failure.
+        [[ -e "${dest}" || -L "${dest}" ]] || return 1
     done
-    if [[ "${2:-}" == "copy" ]]; then cp -p "${src}" "${dest}" || return 1; else mv "${src}" "${dest}" || return 1; fi
     printf '%s\n' "${dest}"
-}
-
-# source_trusted_config FILE — source an optional config only if you own it and it is
-# not group/world-writable, else exit. A missing file only warns. Exported PI_*
-# variables from the caller's environment win over the config's values.
-source_trusted_config() {
-    local _stc_file="$1" _stc_saved _stc_name
-    if [[ ! -f "${_stc_file}" ]]; then
-        warning "Config not found, skipping: ${_stc_file/#"${HOME}"/\~}"
-        return 0
-    fi
-    if [[ ! -O "${_stc_file}" ]] || [[ -n "$(find -L "${_stc_file}" -maxdepth 0 \( -perm -020 -o -perm -002 \) -print)" ]]; then
-        error_abort "Refusing to source ${_stc_file/#"${HOME}"/\~}: it must be owned by you and not group/world-writable."
-    fi
-    _stc_saved=""
-    while IFS= read -r _stc_name; do
-        [[ -n "${_stc_name}" ]] && _stc_saved+="$(printf '%s=%q; ' "${_stc_name}" "${!_stc_name}")"
-    done < <(compgen -e PI_)
-    # shellcheck source=/dev/null
-    source "${_stc_file}"
-    eval "${_stc_saved}"
-}
-
-# =============================================================================
-# SECTION: Pi-hole scripts (used only by pi-check.sh, pi-update.sh, pi-youtube-block.sh)
-# =============================================================================
-
-# The Pi scripts' ssh calls pass only BatchMode (never prompt), StrictHostKeyChecking=yes (a host key must already
-# be in known_hosts: verify its fingerprint, then add it; a changed key is refused) and ConnectTimeout. The user, key,
-# IdentitiesOnly and the no-forwarding options come from the local ~/.ssh/config.d/pihole.conf (README: SSH Requirements).
-
-# pi_info HOST [TIMEOUT_SECS] — prints model, OS and Pi-hole versions (3 lines). Fails only when ssh
-# cannot connect, so it doubles as a reachability check. Control characters are stripped from the remote reply.
-pi_info() {
-    {
-        ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout="${2:-5}" "${1}" bash -s 2>/dev/null <<'REMOTE'
-model=$(tr -d '\0' </sys/firmware/devicetree/base/model 2>/dev/null || grep -m1 Model /proc/cpuinfo | cut -d: -f2 | xargs)
-os=$(. /etc/os-release && echo "${PRETTY_NAME}")
-ver=$(sudo -n pihole version 2>/dev/null)
-versions() { grep -i "$1 version" <<<"$ver" | grep -oE 'v[0-9]+(\.[0-9]+)+' | head -1; }
-printf '%s\n%s\nCore %s  FTL %s\n' "${model:-unknown}" "${os}" "$(versions Core || true)" "$(versions FTL || true)"
-REMOTE
-    } | LC_ALL=C tr -d '\000-\011\013-\037\177'
 }

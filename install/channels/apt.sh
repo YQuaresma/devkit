@@ -6,10 +6,13 @@
 #   "google-cloud-cli;repo=google"   add the Google Cloud apt source and its pinned key first
 #                                    (repo= also takes 1password, helium, mozilla, ngrok, vscode, claude and docker)
 #   "ghostty;optional"   warn and skip, instead of failing, when the apt archive has no such package
-#   "gitkraken;deb=<https url>;arch=amd64"   install the .deb downloaded from <url> (no apt repo; the
+#   "gitkraken;deb=<https url>;arch=amd64;sha256-amd64=<hex>"   install the .deb downloaded from <url> (no apt repo; the
 #                                            upgrade downloads it again); arch= limits it to one architecture;
 #                                            "{arch}" in the url stands for the machine's dpkg architecture
-#   "<deb row>;sha256-env=VAR"   verify the downloaded .deb against the sha256 in $VAR when it is set (warn when not)
+#   "<deb row>;sha256-<arch>=<hex>"   REQUIRED with deb=: the sha256 of the pinned .deb for that dpkg architecture
+#                                    (amd64, arm64). A missing hash or a mismatch refuses the install, never a prompt.
+#   "<deb row>;latest=<https url>"   where `run-manifest.sh --bump` finds the newest build: a url that redirects to the
+#                                    versioned .deb, or a release-notes page listing versioned .deb urls (_apt_deb_bump)
 #   "docker-ce docker-cli;repo=docker;group=docker"   add the user to the group after the install, remove it on uninstall
 #   "docker-desktop;deb=<url>;user-service=docker-desktop"   systemctl --user enable it after the install, disable on uninstall
 
@@ -26,13 +29,14 @@ _APT_DEB_STAMP=""   # the vendor's stamp for the deb= download an upgrade just c
 _APT_ARCH_TOKEN='{arch}'
 
 # _apt_parse NAME SPEC — set APT_PKGS (all packages), APT_PKG (the first), APT_BIN, APT_REPO, APT_DEB, APT_ARCH,
-# APT_GROUP, APT_SERVICE, APT_SHA_ENV and APT_OPTIONAL from SPEC; return 1 on an invalid value. A spec comes from
+# APT_GROUP, APT_SERVICE, APT_LATEST, APT_SHA_AMD64, APT_SHA_ARM64 and APT_OPTIONAL from SPEC; return 1 on an invalid value. A spec comes from
 # a pulled manifest, so every value that reaches a path or a command is checked.
 _apt_parse() {
     local name="$1" spec="$2" main pkg deb_check
     local pkg_re='^[a-z0-9][a-z0-9+.-]*$' bin_re='^[A-Za-z0-9][A-Za-z0-9._+-]*$'
     local deb_re='^https://[A-Za-z0-9.-]+/[A-Za-z0-9._~/+-]*\.deb$' arch_re='^[a-z0-9]+$'
-    local group_re='^[a-z_][a-z0-9_-]*$' service_re='^[A-Za-z0-9][A-Za-z0-9@:._-]*$' env_re='^[A-Z][A-Z0-9_]*$'
+    local group_re='^[a-z_][a-z0-9_-]*$' service_re='^[A-Za-z0-9][A-Za-z0-9@:._-]*$' sha_re='^[0-9a-f]{64}$'
+    local latest_re='^https://[A-Za-z0-9.-]+/[A-Za-z0-9._~/+-]*$'
     main="$(spec_main "${spec}")"
     APT_PKGS=()
     read -r -a APT_PKGS <<<"${main}" || true
@@ -43,7 +47,9 @@ _apt_parse() {
     APT_ARCH="$(spec_opt "${spec}" arch)" || APT_ARCH=""
     APT_GROUP="$(spec_opt "${spec}" group)" || APT_GROUP=""
     APT_SERVICE="$(spec_opt "${spec}" user-service)" || APT_SERVICE=""
-    APT_SHA_ENV="$(spec_opt "${spec}" sha256-env)" || APT_SHA_ENV=""
+    APT_LATEST="$(spec_opt "${spec}" latest)" || APT_LATEST=""
+    APT_SHA_AMD64="$(spec_opt "${spec}" sha256-amd64)" || APT_SHA_AMD64=""
+    APT_SHA_ARM64="$(spec_opt "${spec}" sha256-arm64)" || APT_SHA_ARM64=""
     APT_OPTIONAL=0
     if spec_opt "${spec}" optional >/dev/null; then APT_OPTIONAL=1; fi
     if [[ ${#APT_PKGS[@]} -eq 0 ]]; then
@@ -60,7 +66,9 @@ _apt_parse() {
         error "Invalid bin= option for ${name}: $(printf '%q' "${APT_BIN}")"
         return 1
     fi
-    if [[ -n "${APT_REPO}" ]]; then
+    # A bump only rewrites deb= and its hashes, and runs on any host (often macOS): the repo needs the Debian
+    # release from /etc/os-release, so it is not loaded then.
+    if [[ -n "${APT_REPO}" && "${_APT_BUMPING:-0}" -ne 1 ]]; then
         _apt_repo_load "${APT_REPO}" || return 1
     fi
     deb_check="${APT_DEB//"${_APT_ARCH_TOKEN}"/arch}"
@@ -72,8 +80,20 @@ _apt_parse() {
         error "Invalid arch= option for ${name}: $(printf '%q' "${APT_ARCH}") (only with deb=)"
         return 1
     fi
-    if [[ -n "${APT_SHA_ENV}" ]] && ! { [[ "${APT_SHA_ENV}" =~ ${env_re} ]] && [[ -n "${APT_DEB}" ]]; }; then
-        error "Invalid sha256-env= option for ${name}: $(printf '%q' "${APT_SHA_ENV}") (only with deb=)"
+    if [[ -n "${APT_DEB}" && -z "${APT_SHA_AMD64}${APT_SHA_ARM64}" ]]; then
+        error "deb= needs a pinned sha256-<arch>= for ${name}: a .deb runs as root and apt does not verify a local file"
+        return 1
+    fi
+    if [[ -z "${APT_DEB}" && -n "${APT_SHA_AMD64}${APT_SHA_ARM64}${APT_LATEST}" ]]; then
+        error "sha256-<arch>= and latest= only go with deb= (${name})"
+        return 1
+    fi
+    if [[ -n "${APT_SHA_AMD64}" && ! "${APT_SHA_AMD64}" =~ ${sha_re} ]] || [[ -n "${APT_SHA_ARM64}" && ! "${APT_SHA_ARM64}" =~ ${sha_re} ]]; then
+        error "Invalid sha256-<arch>= option for ${name}: expected 64 lowercase hex digits"
+        return 1
+    fi
+    if [[ -n "${APT_LATEST}" ]] && ! [[ "${APT_LATEST}" =~ ${latest_re} && "${APT_LATEST}" != *..* ]]; then
+        error "latest= must be an https URL for ${name}: $(printf '%q' "${APT_LATEST}")"
         return 1
     fi
     if [[ -n "${APT_GROUP}" ]] && ! [[ "${APT_GROUP}" =~ ${group_re} ]]; then
@@ -142,50 +162,36 @@ _apt_check_arch() {
     fi
 }
 
-# _apt_verify_deb NAME FILE — with sha256-env=VAR: fail unless FILE has the sha256 in $VAR; warn that the .deb is
-# unverified when $VAR is empty (a vendor "latest" url has no stable checksum to pin in the manifest, and apt
-# does not check signatures on a local .deb whose maintainer scripts run as root).
+# _apt_sha ARCH — the pinned sha256 for the dpkg architecture ARCH (empty when the row pins none for it).
+_apt_sha() {
+    case "$1" in
+        amd64) printf '%s\n' "${APT_SHA_AMD64}" ;;
+        arm64) printf '%s\n' "${APT_SHA_ARM64}" ;;
+    esac
+}
+
+# _apt_verify_deb NAME FILE — fail unless FILE has the sha256 the row pins for this machine's architecture. A row
+# without a hash for it, or a mismatch (usually a newer vendor build: bump the pin with `run-manifest.sh --bump` and
+# review the manifest diff), is refused outright: apt does not check signatures on a local .deb whose maintainer
+# scripts run as root, so there is no override and no prompt.
 _apt_verify_deb() {
-    local want got
-    [[ -n "${APT_SHA_ENV}" ]] || return 0
-    want="${!APT_SHA_ENV:-}"
+    local want got arch
+    arch="$(_dl_deb_arch)" || return 1
+    want="$(_apt_sha "${arch}")"
     if [[ -z "${want}" ]]; then
-        cli_say warning "$1" "" "${APT_SHA_ENV} not set - installing an unverified .deb as root"
-        warning "Set it to the sha256 of the .deb (from the vendor's release notes) to verify."
-        return 0
+        cli_say error "$1" "" "No pinned sha256 for ${arch} - refusing to install an unverified .deb as root"
+        return 1
     fi
     got="$(_dl_sha256 "$2")" || return 1
-    want="$(printf '%s' "${want}" | tr 'A-F' 'a-f')"
     if [[ "${got}" != "${want}" ]]; then
-        cli_say error "$1" "" "Checksum mismatch"
+        cli_say error "$1" "" "Checksum mismatch - refusing to install"
         error "Expected ${want}"
         error "Actual   ${got}"
-        _apt_confirm_new_deb "$1" "$2" "${got}" || return 1
-        return 0
+        return 1
     fi
     # No line of its own: the summary row reports it ("(latest, checksum verified)"). run-manifest.sh hands the note
     # over through a file because this runs in a subshell.
     if [[ -n "${CLI_CACHE_DIR:-}" ]]; then printf 'checksum verified\n' >"${CLI_CACHE_DIR}/note-$1"; fi
-}
-
-# _apt_confirm_new_deb NAME FILE SHA — the pinned hash does not match the download, which usually means the vendor
-# published a newer build. Show the installed and downloaded versions, then install this one only after an
-# interactive confirm (never CLI_ASSUME_YES: that would silently defeat the pin). The script cannot update your
-# shell's variable, so it prints what to set it to for the next run.
-_apt_confirm_new_deb() {
-    local have new
-    # shellcheck disable=SC2016  # dpkg-query's own field syntax, not a shell expansion
-    have="$(dpkg-query -W -f='${Version}' "${APT_PKG}" 2>/dev/null)" || have="none"
-    new="$(dpkg-deb -f "$2" Version 2>/dev/null)" || new="unknown"
-    warning "Installed: ${have:-none}   Downloaded: ${new:-unknown}"
-    warning "To pin this build: compare the sha256 above with the vendor's release notes, then set"
-    warning "  export ${APT_SHA_ENV}=\"$3\""
-    warning "where you export it now (find it with: grep -n ${APT_SHA_ENV} ~/.zshrc*) and open a new shell."
-    if [[ ! -t 0 ]]; then
-        warning "Not installed: this needs your confirmation, and this run has no terminal. Run it again from an interactive shell."
-        return 1
-    fi
-    confirm "Install this .deb anyway?" || return 1
 }
 
 # _apt_deb_url — the deb= URL with the architecture token replaced by this machine's dpkg architecture.
@@ -196,6 +202,93 @@ _apt_deb_url() {
         url="${url//"${_APT_ARCH_TOKEN}"/${arch}}"
     fi
     printf '%s\n' "${url}"
+}
+
+# _apt_deb_pattern URL — print an extended regex matching URL with every all-digit path segment (a vendor build
+# number) replaced by "[0-9]+", for finding the newest versioned url in a release-notes page.
+_apt_deb_pattern() {
+    local url="$1" rest seg out="" host
+    rest="${url#https://}"
+    host="${rest%%/*}"
+    rest="${rest#*/}"
+    out="https://$(printf '%s' "${host}" | sed 's/[.+]/\\&/g')"
+    while :; do
+        seg="${rest%%/*}"
+        if [[ "${seg}" =~ ^[0-9]+$ ]]; then out+="/[0-9]+"; else out+="/$(printf '%s' "${seg}" | sed 's/[.+]/\\&/g')"; fi
+        [[ "${rest}" == */* ]] || break
+        rest="${rest#*/}"
+    done
+    printf '%s\n' "${out}"
+}
+
+# _apt_deb_find_latest — print the newest versioned .deb url for the row (the deb= template, APT_LATEST): the url
+# APT_LATEST redirects to when that is a .deb, else the first url in the page APT_LATEST that matches the template.
+_apt_deb_find_latest() {
+    local eff page tmp url pattern arch deb_re='^https://[A-Za-z0-9.-]+/[A-Za-z0-9._~/+-]*\.deb$'
+    eff="$(curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL -r 0-0 -o /dev/null -w '%{url_effective}' "${APT_LATEST}")" || eff=""
+    if [[ "${eff}" =~ ${deb_re} && "${eff}" != *..* ]]; then
+        printf '%s\n' "${eff}"
+        return 0
+    fi
+    tmp="$(mktemp -d)" || return 1
+    page="${tmp}/page"
+    if ! _dl_https "${APT_LATEST}" "${page}"; then
+        rm -rf "${tmp}"
+        return 1
+    fi
+    arch="amd64"
+    pattern="$(_apt_deb_pattern "${APT_DEB//"${_APT_ARCH_TOKEN}"/${arch}}")"
+    url="$(grep -oE "${pattern}" "${page}" | head -n 1)" || url=""
+    rm -rf "${tmp}"
+    [[ -n "${url}" ]] || return 1
+    if [[ "${APT_DEB}" == *"${_APT_ARCH_TOKEN}"* ]]; then url="${url//${arch}/${_APT_ARCH_TOKEN}}"; fi
+    printf '%s\n' "${url}"
+}
+
+# _apt_deb_sum URL — the sha256 of the .deb at URL: the vendor's checksums.txt next to it when it lists the file,
+# else the hash of the downloaded file.
+_apt_deb_sum() {
+    local url="$1" tmp sum file="${1##*/}"
+    tmp="$(mktemp -d)" || return 1
+    sum=""
+    if _dl_https "${url%/*}/checksums.txt" "${tmp}/sums" 2>/dev/null; then
+        sum="$(awk -v f="${file}" '{ n=$2; sub(/^\*/, "", n); if (n == f && $1 ~ /^[0-9A-Fa-f]{64}$/) { print tolower($1); exit } }' "${tmp}/sums")" || sum=""
+    fi
+    if [[ -z "${sum}" ]]; then
+        if _dl_https "${url}" "${tmp}/deb"; then sum="$(_dl_sha256 "${tmp}/deb")" || sum=""; fi
+    fi
+    rm -rf "${tmp}"
+    [[ "${sum}" =~ ^[0-9a-f]{64}$ ]] || return 1
+    printf '%s\n' "${sum}"
+}
+
+# _apt_deb_bump SPEC — print SPEC with deb= and every sha256-<arch>= moved to the newest upstream build (found
+# through latest=); exit 0, or nonzero when the row has no latest= or the lookup fails. run-manifest.sh --bump writes
+# the result back to the manifest, so every upgrade is a reviewable diff.
+_apt_deb_bump() {
+    local spec="$1" new_url arch part sum out="" sep="" url_a
+    local -a parts
+    local _APT_BUMPING=1
+    _apt_parse bump "${spec}" || return 1
+    if [[ -z "${APT_DEB}" || -z "${APT_LATEST}" ]]; then
+        error "bump: the row needs deb= and latest="
+        return 1
+    fi
+    new_url="$(_apt_deb_find_latest)" || { error "bump: could not find the newest build at ${APT_LATEST}"; return 1; }
+    IFS=';' read -r -a parts <<<"${spec}"
+    for part in "${parts[@]}"; do
+        case "${part}" in
+            deb=*) part="deb=${new_url}" ;;
+            sha256-amd64=*|sha256-arm64=*)
+                arch="${part#sha256-}"; arch="${arch%%=*}"
+                url_a="${new_url//"${_APT_ARCH_TOKEN}"/${arch}}"
+                sum="$(_apt_deb_sum "${url_a}")" || { error "bump: no sha256 for ${url_a}"; return 1; }
+                part="sha256-${arch}=${sum}" ;;
+        esac
+        out+="${sep}${part}"
+        sep=";"
+    done
+    printf '%s\n' "${out}"
 }
 
 # _apt_install_deb NAME [APT-OPTION...] — download the .deb of deb= over https and install that file with apt, then
@@ -211,6 +304,11 @@ _apt_install_deb() {
         cli_run curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL -o "<deb>" "${url}" || return 1
         cli_run sudo apt-get install -y "$@" "<deb>" || return 1
         return 0
+    fi
+    # Fail before any download when the row pins no hash for this machine (the hash is checked again on the file).
+    if [[ -z "$(_apt_sha "$(_dl_deb_arch)")" ]]; then
+        cli_say error "${name}" "" "No pinned sha256 for this architecture - refusing to install an unverified .deb as root"
+        return 1
     fi
     if [[ -z "${stamp}" ]]; then stamp="$(_dl_remote_stamp "${url}")" || stamp=""; fi
     # A private 0700 directory, not a fixed /tmp path: a local user could swap a predictable file's contents

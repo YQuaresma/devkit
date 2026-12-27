@@ -7,7 +7,8 @@
 #   scripts/release.sh patch|minor|major|vX.Y.Z [--dry-run] [--yes]
 #
 # Requires: on the release branch (default main), clean tree, in sync with
-# origin.
+# origin, and a signing key (the tag is signed with git tag -s; the release is
+# refused when signing fails).
 # Env: DEVKIT_BRANCH (default main)
 set -eu
 
@@ -22,7 +23,10 @@ for arg in "$@"; do
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
-[ -n "$bump" ] || { sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+[ -n "$bump" ] || { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+
+# Control characters in git output (commit subjects) never reach the terminal.
+strip_cc() { LC_ALL=C tr -d '\000-\010\013-\037\177'; }
 
 cd "$(dirname "$0")/.."
 git fetch --quiet --tags origin "$branch"
@@ -31,9 +35,13 @@ git fetch --quiet --tags origin "$branch"
 [ -z "$(git status --porcelain)" ] || { echo "release: working tree is not clean" >&2; exit 1; }
 [ "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)" ] || { echo "release: $branch is not in sync with origin/$branch" >&2; exit 1; }
 
-last=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)
+# One rule for a release tag: ^v[0-9]+\.[0-9]+\.[0-9]+$ (no prereleases, no suffixes).
+last=$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
 case $bump in
-  v[0-9]*.[0-9]*.[0-9]*) next=$bump ;;
+  v*)
+    printf '%s\n' "$bump" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+      || { echo "release: $bump is not a release tag (vMAJOR.MINOR.PATCH)" >&2; exit 2; }
+    next=$bump ;;
   major|minor|patch)
     base=${last:-v0.0.0}; base=${base#v}
     major=${base%%.*}; rest=${base#*.}; minor=${rest%%.*}; patch=${rest#*.}
@@ -54,7 +62,7 @@ if [ -n "$last" ] && [ "$(git rev-parse "$last^{commit}")" = "$(git rev-parse HE
 fi
 
 echo "Release ${last:+$last -> }$next at $(git rev-parse --short HEAD):"
-git log --oneline "${last:+$last..}HEAD"
+git log --oneline "${last:+$last..}HEAD" | strip_cc
 [ "$dry" = 0 ] || { echo "(dry run, nothing changed)"; exit 0; }
 
 if [ "$yes" = 0 ]; then
@@ -63,6 +71,6 @@ if [ "$yes" = 0 ]; then
   case $answer in [Yy]*) ;; *) echo "aborted"; exit 1 ;; esac
 fi
 
-git tag -a "$next" -m "$next"
+git tag -s "$next" -m "$next" || { echo "release: signing the tag failed; nothing was tagged or pushed" >&2; exit 1; }
 git push origin "$next"
 echo "Pushed $next; the release workflow creates the GitHub release."

@@ -28,7 +28,7 @@ t_every_script_parses() {
 t_shellcheck_reports_no_warnings() {
     need_cmd shellcheck
     local out
-    # SC2088: the "~/.dotfiles" in user-facing messages is display text, never expanded.
+    # SC2088: the "~/.devkit" in user-facing messages is display text, never expanded.
     out="$(cd "${REPO_ROOT}" && all_scripts | xargs shellcheck -x -S warning -e SC2088 -e SC2120 2>&1)" || fail "shellcheck:"$'\n'"${out}"
 }
 
@@ -102,11 +102,11 @@ gui_names() {
 t_the_readme_app_table_lists_exactly_the_apps_of_both_gui_manifests() {
     local rows readme_mac readme_deb mac deb
     rows="$(awk -F'|' '
-        /^\| Name \| macOS \| Debian \|/ { t = 1; next }
+        /^\| Name \| macOS .*\| Debian .*\|$/ { t = 1; next }
         t && /^\|---/ { next }
-        t && /^\|/ { n = $2; gsub(/[^A-Za-z0-9]/, "", n); print tolower(n) "|" ($3 ~ /macos\.gui\.manifest/) "|" ($4 ~ /debian\.gui\.manifest/); next }
+        t && /^\|/ { n = $2; gsub(/[^A-Za-z0-9]/, "", n); print tolower(n) "|" ($3 !~ /^ *— *$/) "|" ($4 !~ /^ *— *$/); next }
         t { exit }' "${REPO_ROOT}/README.md" | sed 's/^heliumbrowser|/helium|/')"
-    [[ -n "${rows}" ]] || fail "could not find the '| Name | macOS | Debian |' table in README.md"
+    [[ -n "${rows}" ]] || fail "could not find the '| Name | macOS (…) | Debian (…) |' table in README.md"
     readme_mac="$(printf '%s\n' "${rows}" | awk -F'|' '$2 == 1 { print $1 }' | sort)"
     readme_deb="$(printf '%s\n' "${rows}" | awk -F'|' '$3 == 1 { print $1 }' | sort)"
     mac="$(gui_names macos)"
@@ -114,6 +114,45 @@ t_the_readme_app_table_lists_exactly_the_apps_of_both_gui_manifests() {
     [[ -n "${mac}" && -n "${deb}" ]] || fail "could not read macos.gui.manifest / debian.gui.manifest"
     assert_eq "${mac}" "${readme_mac}" "README macOS column vs macos.gui.manifest (diff: $(diff <(echo "${mac}") <(echo "${readme_mac}") | tr '\n' ' '))"
     assert_eq "${deb}" "${readme_deb}" "README Debian column vs debian.gui.manifest (diff: $(diff <(echo "${deb}") <(echo "${readme_deb}") | tr '\n' ' '))"
+}
+
+# cli_names OS — the tool names of install/OS.cli.manifest normalized like gui_names, plus the two names the README
+# spells differently (".NET SDK", "Go").
+cli_names() {
+    sed -e '/^#/d' -e '/^$/d' -e 's/|.*//' "${REPO_ROOT}/install/$1.cli.manifest" | tr -cd 'a-z0-9\n' \
+        | sed -e 's/^dotnetcore$/netsdk/' -e 's/^golang$/go/' | sort
+}
+
+t_the_readme_cli_table_lists_exactly_the_tools_of_both_cli_manifests() {
+    local rows readme_mac readme_deb mac deb
+    rows="$(awk -F'|' '
+        /^\| Tool \| macOS .*\| Debian .*\|$/ { t = 1; next }
+        t && /^\|---/ { next }
+        t && /^\|/ { n = $2; gsub(/[^A-Za-z0-9]/, "", n); print tolower(n) "|" ($3 !~ /^ *— *$/) "|" ($4 !~ /^ *— *$/); next }
+        t { exit }' "${REPO_ROOT}/README.md")"
+    [[ -n "${rows}" ]] || fail "could not find the '| Tool | macOS (…) | Debian (…) |' table in README.md"
+    readme_mac="$(printf '%s\n' "${rows}" | awk -F'|' '$2 == 1 { print $1 }' | sort)"
+    readme_deb="$(printf '%s\n' "${rows}" | awk -F'|' '$3 == 1 { print $1 }' | sort)"
+    mac="$(cli_names macos)"
+    deb="$(cli_names debian)"
+    assert_eq "${mac}" "${readme_mac}" "README macOS column vs macos.cli.manifest (diff: $(diff <(echo "${mac}") <(echo "${readme_mac}") | tr '\n' ' '))"
+    assert_eq "${deb}" "${readme_deb}" "README Debian column vs debian.cli.manifest (diff: $(diff <(echo "${deb}") <(echo "${readme_deb}") | tr '\n' ' '))"
+}
+
+# The asdf and nodejs pins of initialise.sh (it runs before the repo exists, so it cannot read the manifests) must be the
+# manifests' pins, or the bootstrap would install a different asdf or Node plugin than run-manifest.sh keeps.
+t_initialise_pins_the_same_asdf_and_nodejs_plugin_as_the_manifests() {
+    local init="${REPO_ROOT}/install/initialise.sh" row want got
+    row="$(grep '^asdf|github-release|' "${REPO_ROOT}/install/debian.cli.manifest")"
+    for want in "tag=$(sed -n 's/^ASDF_TAG="\(.*\)"/\1/p' "${init}")" \
+                "sha256-amd64=$(sed -n 's/^ASDF_SHA256_AMD64="\(.*\)"/\1/p' "${init}")" \
+                "sha256-arm64=$(sed -n 's/^ASDF_SHA256_ARM64="\(.*\)"/\1/p' "${init}")"; do
+        [[ "${row}" == *";${want}"* && "${want}" != *= && "${want}" != tag=v ]] || fail "initialise.sh pin ${want} is not in the debian asdf row"
+    done
+    want="repo=$(sed -n 's/^ASDF_NODEJS_REPO="\(.*\)"/\1/p' "${init}");ref=$(sed -n 's/^ASDF_NODEJS_REF="\(.*\)"/\1/p' "${init}")"
+    for got in macos debian; do
+        grep -q "^nodejs|asdf|nodejs;${want}\$" "${REPO_ROOT}/install/${got}.cli.manifest" || fail "initialise.sh nodejs plugin pin differs from ${got}.cli.manifest"
+    done
 }
 
 t_every_script_is_documented() {

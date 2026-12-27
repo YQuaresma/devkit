@@ -1,7 +1,8 @@
 name: release
 
 # Creates the GitHub release when a version tag is pushed (scripts/release.sh
-# pushes it). No third-party actions; the preinstalled gh CLI does the work.
+# pushes it) and attaches install/initialise.sh as a release asset, the bootstrap
+# URL in the README. No third-party actions; the preinstalled gh CLI does the work.
 on:
   push:
     tags:
@@ -18,6 +19,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
+          # The one release-tag rule (also in npm/cli.js and scripts/release.sh).
+          # The trigger glob is loose; anything else is not a release.
+          if ! printf '%s\n' "$GITHUB_REF_NAME" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "not a release tag: $GITHUB_REF_NAME"; exit 0
+          fi
+          # The bootstrap as it is at the tag, fetched through the API (not the moving branch).
+          gh api -H "Accept: application/vnd.github.raw" \
+            "repos/$GITHUB_REPOSITORY/contents/install/initialise.sh?ref=$GITHUB_REF_NAME" > initialise.sh
+          test -s initialise.sh
+          gh release create "$GITHUB_REF_NAME" initialise.sh \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag --generate-notes --title "$GITHUB_REF_NAME"

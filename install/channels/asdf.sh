@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # asdf channel for run-manifest.sh, sourced in a subshell by cli_dispatch (never executed).
-# spec: an asdf plugin name, e.g. "nodejs", optionally followed by ";repo=<https url>" for a plugin
-# that is not in asdf's plugin registry. Installs the latest version and makes it the user's
-# global one. asdf itself is its own manifest row and is never touched here.
+# spec: an asdf plugin name, e.g. "nodejs", followed by ";repo=<https url>;ref=<commit sha>". repo= is the plugin's git
+# source (without it asdf looks the name up in its registry), ref= pins the plugin to a full commit sha: the plugin is
+# added, then `asdf plugin update <name> <ref>` checks that commit out, and the channel fails unless the plugin's HEAD
+# is it afterwards. Plugins are shell code that runs as the user, so they never follow their branch;
+# `run-manifest.sh --bump` moves ref= to the tip of repo=. Installs the latest version of the runtime and makes it
+# the user's global one. asdf itself is its own manifest row and is never touched here.
 
 # _asdf_parse NAME SPEC — set ASDF_PLUGIN and ASDF_REPO (may be empty) from SPEC; return 1 on an
 # invalid plugin name or repo URL.
@@ -16,6 +19,15 @@ _asdf_parse() {
     fi
     if [[ -n "${ASDF_REPO}" ]] && ! [[ "${ASDF_REPO}" =~ ${repo_re} ]]; then
         error "Invalid asdf plugin repo (https URL expected): $(printf '%q' "${ASDF_REPO}")"
+        return 1
+    fi
+}
+
+# _asdf_ref SPEC — set ASDF_REF to the pinned plugin commit; fail without a full 40-hex ref=.
+_asdf_ref() {
+    ASDF_REF="$(spec_opt "$1" ref)" || ASDF_REF=""
+    if ! [[ "${ASDF_REF}" =~ ^[0-9a-f]{40}$ ]]; then
+        error "asdf: the spec needs ref=<40-hex commit sha> (run run-manifest.sh --bump): $(printf '%q' "${ASDF_REF}")"
         return 1
     fi
 }
@@ -63,13 +75,19 @@ _asdf_set_global() {
 # _asdf_latest — add the plugin when missing (refresh it otherwise, so "latest" is current), install
 # its latest version and make it global.
 _asdf_latest() {
-    local plugins
+    local plugins head
     plugins="$(asdf plugin list 2>/dev/null || true)"
     if ! grep -qxF "${ASDF_PLUGIN}" <<<"${plugins}"; then
         # shellcheck disable=SC2086  # ASDF_REPO is a single validated URL or empty
         _asdf_run asdf plugin add "${ASDF_PLUGIN}" ${ASDF_REPO} || return 1
-    else
-        _asdf_run asdf plugin update "${ASDF_PLUGIN}" || return 1
+    fi
+    _asdf_run asdf plugin update "${ASDF_PLUGIN}" "${ASDF_REF}" || return 1
+    if [[ "${MANAGE_DRY_RUN:-0}" -eq 0 ]]; then
+        head="$(git -C "${ASDF_DATA_DIR:-${HOME}/.asdf}/plugins/${ASDF_PLUGIN}" rev-parse HEAD 2>/dev/null)" || head=""
+        if [[ "${head}" != "${ASDF_REF}" ]]; then
+            error "asdf: the ${ASDF_PLUGIN} plugin is at ${head:-an unknown commit}, not the pinned ${ASDF_REF}"
+            return 1
+        fi
     fi
     _asdf_run asdf install "${ASDF_PLUGIN}" latest || return 1
     _asdf_set_global || return 1
@@ -91,14 +109,33 @@ channel_installed() {
 
 channel_install() {
     _asdf_parse "$1" "$2" || return 1
+    _asdf_ref "$2" || return 1
     _asdf_require || return 1
     _asdf_latest || return 1
 }
 
 channel_upgrade() {
     _asdf_parse "$1" "$2" || return 1
+    _asdf_ref "$2" || return 1
     _asdf_require || return 1
     _asdf_latest || return 1
+}
+
+# _asdf_bump SPEC — print SPEC with ref= set to the tip of the plugin's repo= (`git ls-remote <repo> HEAD`); fails
+# when the spec names no repo=.
+_asdf_bump() {
+    local spec="$1" sha
+    _asdf_parse bump "${spec}" || return 1
+    if [[ -z "${ASDF_REPO}" ]]; then
+        error "asdf: ${ASDF_PLUGIN} has no repo=<https url> to read the newest commit from" >&2
+        return 1
+    fi
+    sha="$(git ls-remote -- "${ASDF_REPO}" HEAD | awk 'NR == 1 { print $1 }')" || return 1
+    if ! [[ "${sha}" =~ ^[0-9a-f]{40}$ ]]; then
+        error "asdf: could not read HEAD of ${ASDF_REPO}" >&2
+        return 1
+    fi
+    spec_set "${spec}" ref "${sha}"
 }
 
 # channel_uninstall NAME SPEC — uninstall every listed version of the plugin; the plugin stays.

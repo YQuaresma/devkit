@@ -46,7 +46,7 @@ if ${DEBIAN}; then
         set -e
         export DEBIAN_FRONTEND=noninteractive
         apt-get update -qq >/dev/null
-        apt-get install -y -qq --no-install-recommends git jq sqlite3 curl gnupg dnsutils shellcheck \
+        apt-get install -y -qq --no-install-recommends git jq sqlite3 curl gnupg dnsutils shellcheck python3 \
             ca-certificates sudo procps file xz-utils >/dev/null
         # gitleaks for the pre-commit tests: the release binary (bookworm'"'"'s apt package predates `gitleaks git`)
         gl_tag="$(curl -fsSLI -o /dev/null -w "%{url_effective}" https://github.com/gitleaks/gitleaks/releases/latest)"

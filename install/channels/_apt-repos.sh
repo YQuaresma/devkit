@@ -16,6 +16,12 @@
 #   1password  https://support.1password.com/install-linux/; the deb822 source keeps the path the 1password package
 #              itself writes (1password.sources) and its keyring path, so the package and this channel share the
 #              same files; the 1password.list an older version of this channel wrote is removed (AR_LEGACY)
+#   google-chrome  https://www.google.com/linuxrepositories/ lists the signing key fingerprint (EB4C 1BFD …); the
+#              source and keyring keep the paths and the https://dl.google.com/linux/chrome-stable/deb/ url the
+#              google-chrome-stable package itself writes (google-chrome.sources, /usr/share/keyrings/google-chrome.gpg),
+#              so the package and this channel share the same files. The package's postinst (checked in the .deb) only
+#              installs that scoped keyring and source (its daily cron job re-adds nothing once they exist and does not
+#              touch /etc/apt/trusted.gpg.d), so there is no unscoped Google key to neutralise
 #   helium     https://github.com/imputnet/helium-linux#signature (imputnet's apt repo, no snap build)
 #   mozilla    https://support.mozilla.org/en-US/kb/install-firefox-linux; Ubuntu ships a transitional
 #              "firefox" stub that redirects to the Snap, the pin makes apt prefer Mozilla's real deb
@@ -74,6 +80,13 @@ _apt_repo_load() {
             AR_FPR="BE677C1989D35EAB2C5F26C9351601AD01D6378E"
             AR_KEYRING="${keys}/helium.gpg"
             AR_LINE="deb [arch=amd64,arm64 signed-by=${AR_KEYRING}] https://pkg.helium.computer/deb stable main" ;;
+        google-chrome)
+            AR_LABEL="Google Chrome"
+            AR_LIST="${src}/google-chrome.sources"
+            AR_KEY_URL="https://dl.google.com/linux/linux_signing_key.pub"
+            AR_FPR="EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796"
+            AR_KEYRING="${keys}/google-chrome.gpg"
+            AR_LINE="Types: deb"$'\n'"URIs: https://dl.google.com/linux/chrome-stable/deb/"$'\n'"Suites: stable"$'\n'"Components: main"$'\n'"Architectures: amd64"$'\n'"Signed-By: ${AR_KEYRING}" ;;
         mozilla)
             AR_LABEL="Mozilla"
             AR_LIST="${src}/mozilla.list"
@@ -124,11 +137,21 @@ _apt_repo_load() {
     esac
 }
 
+# _apt_key_check FILE — true when FILE holds exactly APT_REPO's pinned primary key; otherwise say what it holds.
+_apt_key_check() {
+    key_pin_matches "$1" "${AR_FPR}" && return 0
+    error "GPG key fingerprint mismatch for ${AR_LIST} — refusing to trust it."
+    error "Expected exactly one primary key, ${AR_FPR}. Got (primary fingerprints):"
+    gpg --show-keys --with-colons "$1" \
+        | awk -F: '/^pub:/ { p=1; next } /^fpr:/ { if (p) { print "  " $10; p=0 } }'
+    return 1
+}
+
 # _apt_add_repo — add the vendor apt source APT_REPO and its signing key, fail closed on a fingerprint
 # mismatch. Idempotent: an existing source and key are left alone unless --refresh-keys (CLI_REFRESH_KEYS=1)
 # asks to fetch, verify and rewrite them again. Sets _APT_STALE=1 when it writes anything.
 _apt_add_repo() {
-    local key keyfile line
+    local keydir key keyfile line
     # _apt_parse loaded APT_REPO's definition (the AR_* variables).
     _apt_drop_legacy || return 1
     if [[ -f "${AR_LIST}" && -f "${AR_KEYRING}" && "${CLI_REFRESH_KEYS:-0}" -ne 1 ]]; then
@@ -142,38 +165,33 @@ _apt_add_repo() {
     fi
 
     line="${AR_LINE//@ARCH@/$(_dl_deb_arch)}"
-    # Explicit cleanup on every exit path, never `trap ... RETURN`.
-    key="$(mktemp)" || return 1
+    # A private 0700 directory holds both the download and the dearmored key, so no path in a shared /tmp is
+    # predictable. Explicit cleanup on every exit path, never `trap ... RETURN`.
+    keydir="$(mktemp -d)" || return 1
+    key="${keydir}/key"
     if ! _dl_https "${AR_KEY_URL}" "${key}"; then
         error "Could not download the ${AR_LABEL} apt key."
-        rm -f "${key}"
+        rm -rf "${keydir}"
         return 1
     fi
-    if ! key_pin_matches "${key}" "${AR_FPR}"; then
-        error "GPG key fingerprint mismatch for ${AR_LIST} — refusing to trust it."
-        error "Expected exactly one primary key, ${AR_FPR}. Got (primary fingerprints):"
-        gpg --show-keys --with-colons "${key}" \
-            | awk -F: '/^pub:/ { p=1; next } /^fpr:/ { if (p) { print "  " $10; p=0 } }'
-        rm -f "${key}"
-        return 1
-    fi
-    # Dearmor as the unprivileged user (the key is parsed by gpg without root, and a fresh temp output
-    # never prompts to overwrite), then install the result root-owned. An armored repo (Docker) keeps the
-    # verified download as it is.
+    # Check the download before anything parses it further, dearmor as the unprivileged user (an armored repo, Docker,
+    # keeps the download as it is), and check the fingerprint again on the exact file that is installed.
     keyfile="${key}"
+    _apt_key_check "${key}" || { rm -rf "${keydir}"; return 1; }
     if [[ "${AR_ARMORED}" -ne 1 ]]; then
-        keyfile="${key}.gpg"
+        keyfile="${keydir}/key.gpg"
         if ! gpg --dearmor < "${key}" > "${keyfile}"; then
-            rm -f "${key}" "${keyfile}"
+            rm -rf "${keydir}"
             return 1
         fi
+        _apt_key_check "${keyfile}" || { rm -rf "${keydir}"; return 1; }
     fi
     if ! cli_run sudo install -m 0755 -d "$(dirname "${AR_KEYRING}")" \
         || ! cli_run sudo install -m 0644 "${keyfile}" "${AR_KEYRING}"; then
-        rm -f "${key}" "${key}.gpg"
+        rm -rf "${keydir}"
         return 1
     fi
-    rm -f "${key}" "${key}.gpg"
+    rm -rf "${keydir}"
     printf '%s\n' "${line}" | cli_run sudo tee "${AR_LIST}" > /dev/null || return 1
     _APT_STALE=1
     _apt_add_pin || return 1
@@ -187,7 +205,7 @@ _apt_add_pin() {
         _APT_STALE=1
         return 0
     fi
-    printf 'Package: *\nPin: origin packages.mozilla.org\nPin-Priority: 1000\n' \
+    printf 'Package: firefox*\nPin: origin packages.mozilla.org\nPin-Priority: 1000\n' \
         | cli_run sudo tee "${AR_PIN}" > /dev/null || return 1
     _APT_STALE=1
 }

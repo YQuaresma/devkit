@@ -1,6 +1,6 @@
 # Devkit
 
-The installers and updater of a personal macOS and Debian machine: package manifests, the channels that apply them, and the system update. Config files live in the dotfiles repo.
+The installers of a personal macOS and Debian machine: package manifests and the channels that apply them.
 
 ## Language
 

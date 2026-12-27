@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 // npx installer. Run it as `npx 'github:YQuaresma/devkit#semver:*'`: the
 // `#semver:*` suffix makes npm fetch the newest release tag instead of main.
-// It clones the repo, links bin/ and install/ into ~/.devkit and links sys-update.sh
-// into ~/bin. It installs nothing else: run-manifest.sh does that, behind its own gates.
+// It clones the repo and links bin/ and install/ into ~/.devkit. It installs nothing else: run-manifest.sh does that, behind its own gates.
 "use strict";
 
 const { spawnSync } = require("node:child_process");
@@ -12,30 +11,42 @@ const path = require("node:path");
 
 const env = process.env;
 const home = os.homedir();
-const devkitDir = env.DEVKIT_REPO_DIR || path.join(home, "Developer", "Repos", "devkit");
-const binDir = env.DEVKIT_BIN_DIR || path.join(home, "bin");
+const devkitDir = path.resolve(env.DEVKIT_REPO_DIR || path.join(home, "Developer", "Repos", "devkit"));
 const repoUrl = env.DEVKIT_REPO || "https://github.com/YQuaresma/devkit.git";
 const branch = env.DEVKIT_BRANCH || "main";
 
-// ~/.devkit is the path every script and the dotfiles repo use; it is not configurable.
+// ~/.devkit is the path every script uses; it is not configurable.
 const homeLink = path.join(home, ".devkit");
 const homeLinks = ["bin", "install"]; // the only parts of the checkout linked into ~/.devkit
-const binScripts = ["sys-update.sh", "sys-cleanup.sh", "sys-remove-dsstore.sh"]; // from bin/ of the checkout, linked into binDir
+
+// Releases are tags signed by the owner's key. The fingerprint is pinned here and the public key
+// ships beside this file; verification imports it into a throwaway keyring, so nothing needs to be
+// in the user's own. TEST ONLY: tests/test-cli.sh sets DEVKIT_TEST_RELEASE_KEY_FILE and
+// DEVKIT_TEST_RELEASE_FPR (both, or neither is used) to sign fixture tags with a throwaway key.
+const RELEASE_FPR = "EE31823D2AEF2A36B2C8921BF8917E2CD78733A5";
+const releaseKeyFile = env.DEVKIT_TEST_RELEASE_KEY_FILE && env.DEVKIT_TEST_RELEASE_FPR
+  ? env.DEVKIT_TEST_RELEASE_KEY_FILE
+  : path.join(__dirname, "release-key.asc");
+const releaseFpr = env.DEVKIT_TEST_RELEASE_KEY_FILE && env.DEVKIT_TEST_RELEASE_FPR
+  ? env.DEVKIT_TEST_RELEASE_FPR.toUpperCase()
+  : RELEASE_FPR;
+const releaseRe = /^v\d+\.\d+\.\d+$/; // the one rule for what a release tag is
 
 const NPX = "npx 'github:YQuaresma/devkit#semver:*'";
 
 const USAGE = `Usage: ${NPX} [command]
 
   install           clone the repo at the latest release, link its bin/ and install/
-                    into ~/.devkit and sys-update.sh into the bin folder (default)
+                    into ~/.devkit (default)
   upgrade [vX.Y.Z]  fast-forward the checkout to the latest release (or the given
                     one) and relink
   check             report whether a newer release exists (exit 1 if so, 2 on failure)
   uninstall         remove the links (checkout and backups stay)
 
-Env: DEVKIT_REPO_DIR (default ~/Developer/Repos/devkit), DEVKIT_BIN_DIR
-(default ~/bin), DEVKIT_REPO, DEVKIT_BRANCH (default main, used for the clone).
-Releases are the git tags matching v<major>.<minor>.<patch>.`;
+Env: DEVKIT_REPO_DIR (default ~/Developer/Repos/devkit)
+DEVKIT_REPO, DEVKIT_BRANCH (default main, used for the clone).
+Releases are the git tags matching v<major>.<minor>.<patch> signed by the release key;
+install and upgrade refuse a tag whose signature does not verify.`;
 
 function git(args, { cwd = devkitDir, inherit = false } = {}) {
   const r = spawnSync("git", args, {
@@ -46,6 +57,36 @@ function git(args, { cwd = devkitDir, inherit = false } = {}) {
   });
   if (r.error) throw new Error(`git is required (${r.error.message})`);
   return { ok: r.status === 0, status: r.status, out: (r.stdout || "").trim() };
+}
+
+// Text from git (commit subjects, tag messages, gpg output) is attacker-controlled: drop control
+// characters (ESC, CR, ...) before it reaches the terminal. Newline is kept.
+function clean(s) {
+  return String(s).replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, "");
+}
+
+// Require a good signature on refs/tags/<tag> from the pinned release key (primary-key
+// fingerprint of the VALIDSIG line), checked against a throwaway keyring.
+function verifyTag(tag) {
+  const gh = fs.mkdtempSync(path.join(os.tmpdir(), "devkit-gpg-"));
+  const genv = { ...env, GNUPGHOME: gh };
+  try {
+    const imp = spawnSync("gpg", ["--batch", "--no-tty", "--import", releaseKeyFile], { env: genv, encoding: "utf8" });
+    if (imp.error || imp.status !== 0) {
+      throw new Error(`devkit: cannot verify ${tag}: importing the release key failed (is gpg installed?)`);
+    }
+    const r = spawnSync("git", ["verify-tag", "--raw", `refs/tags/${tag}`], { cwd: devkitDir, env: genv, encoding: "utf8" });
+    const valid = (r.stderr || "").split("\n").some((l) => {
+      const f = l.trim().split(/\s+/);
+      return f[0] === "[GNUPG:]" && f[1] === "VALIDSIG" && (f[11] || "").toUpperCase() === releaseFpr;
+    });
+    if (r.status !== 0 || !valid) {
+      throw new Error(`devkit: refusing ${tag}: its signature is missing or not from the release key ${releaseFpr}`);
+    }
+  } finally {
+    spawnSync("gpgconf", ["--kill", "gpg-agent"], { env: genv, stdio: "ignore" });
+    fs.rmSync(gh, { recursive: true, force: true });
+  }
 }
 
 function lstat(p) {
@@ -83,16 +124,20 @@ function install() {
   if (fresh) {
     // Fresh clone, nothing to lose: put the branch on the latest release.
     const tag = latestTag();
-    if (tag) git(["reset", "--hard", "--quiet", tag]);
+    if (tag) {
+      try {
+        verifyTag(tag);
+      } catch (e) {
+        fs.rmSync(devkitDir, { recursive: true, force: true }); // the clone made just now, never trusted
+        throw e;
+      }
+      git(["reset", "--hard", "--quiet", tag]);
+    }
     console.log(tag ? `Release ${tag}` : "No releases yet; using the tip of the branch");
   }
   link();
-  if (!(env.PATH || "").split(path.delimiter).includes(binDir)) {
-    console.log(`\n${binDir} is not on your PATH; add it to run ${binScripts.join(", ")} by name.`);
-  }
   console.log("\nInstalled. Nothing else was installed: run the installer yourself, it asks before running vendor scripts:");
   console.log("\n  bash ~/.devkit/install/run-manifest.sh --install\n");
-  console.log("The dotfiles repo (shell config, symlinks into $HOME) is separate: see its README.");
   console.log(`Update with: ${NPX} upgrade`);
 }
 
@@ -110,12 +155,10 @@ function linkOne(from, to, backup, label) {
 }
 
 // ~/.devkit is a real folder holding links to the checkout's bin/ and install/
-// (nothing else of the repo is exposed), and sys-update.sh is linked into binDir
-// through it, the path the dotfiles' sys-symlinks.sh uses for the same link.
-// Anything in the way of a link is moved to a backup; a ~/.devkit that is a link to the
+// (nothing else of the repo is exposed). Anything in the way of a link is moved to a backup; a ~/.devkit that is a link to the
 // checkout (an earlier layout) is replaced by the folder; a link elsewhere stops the run.
 function link() {
-  const backup = (dir) => path.join(`${dir}.backup`, new Date().toISOString().replace(/\D/g, "").slice(0, 14));
+  const backup = path.join(`${homeLink}.backup`, new Date().toISOString().replace(/\D/g, "").slice(0, 14));
   const st = lstat(homeLink);
   if (st?.isSymbolicLink()) {
     if (realpath(homeLink) !== realpath(devkitDir)) {
@@ -128,19 +171,12 @@ function link() {
   }
   fs.mkdirSync(homeLink, { recursive: true });
   for (const name of homeLinks) {
-    linkOne(path.join(devkitDir, name), path.join(homeLink, name), backup(homeLink), `~/.devkit/${name}`);
-  }
-
-  fs.mkdirSync(binDir, { recursive: true });
-  for (const name of binScripts) {
-    linkOne(path.join(homeLink, "bin", name), path.join(binDir, name), backup(binDir), name);
+    linkOne(path.join(devkitDir, name), path.join(homeLink, name), backup, `~/.devkit/${name}`);
   }
 }
 
-const releasePattern = "v[0-9]*.[0-9]*.[0-9]*";
-
 function latestTag() {
-  return git(["tag", "--list", releasePattern, "--sort=-v:refname"]).out.split("\n")[0] || null;
+  return git(["tag", "--list", "v*", "--sort=-v:refname"]).out.split("\n").find((t) => releaseRe.test(t)) || null;
 }
 
 // Fetch tags, then resolve the release to move to (the given one, else the
@@ -148,6 +184,7 @@ function latestTag() {
 function fetchTarget(version) {
   const f = git(["-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=10", "fetch", "--quiet", "--tags", "origin"]);
   if (!f.ok) return null;
+  if (version !== undefined && !releaseRe.test(version)) throw new Error("devkit: a release is a tag like v1.2.3");
   const tag = version || latestTag();
   if (!tag) throw new Error("devkit: no releases found (tags like v1.2.3)");
   const rev = git(["rev-parse", "--verify", "--quiet", `refs/tags/${tag}^{commit}`]);
@@ -203,6 +240,7 @@ function upgrade() {
     link();
     return;
   }
+  verifyTag(t.tag);
   if (git(["status", "--porcelain"]).out) {
     throw new Error(`devkit: ${devkitDir} has local changes; commit or discard them first`);
   }
@@ -210,22 +248,16 @@ function upgrade() {
     throw new Error(`devkit: cannot fast-forward to ${t.tag}; resolve it by hand in ${devkitDir}`);
   }
   console.log(`devkit: updated to ${t.tag}`);
-  console.log(git(["log", "--oneline", `${t.local}..HEAD`]).out);
+  console.log(clean(git(["log", "--oneline", `${t.local}..HEAD`]).out));
   link();
 }
 
 function uninstall() {
   const st = lstat(homeLink);
-  if (st?.isSymbolicLink() && realpath(homeLink) === realpath(devkitDir)) {
+  const checkoutReal = realpath(devkitDir);
+  if (st?.isSymbolicLink() && checkoutReal !== null && realpath(homeLink) === checkoutReal) {
     fs.unlinkSync(homeLink); // the whole-folder link of an earlier install
     console.log("removed ~/.devkit");
-  }
-  for (const name of binScripts) {
-    const p = path.join(binDir, name);
-    if (lstat(p)?.isSymbolicLink() && fs.readlinkSync(p) === path.join(homeLink, "bin", name)) {
-      fs.unlinkSync(p);
-      console.log(`removed ${name}`);
-    }
   }
   for (const name of homeLinks) {
     const p = path.join(homeLink, name);
@@ -238,7 +270,7 @@ function uninstall() {
     fs.rmdirSync(homeLink); // only when nothing else is in it
     console.log("removed ~/.devkit");
   } catch {}
-  console.log(`Checkout kept in ${devkitDir}; delete it yourself to finish. Backups, if any: ${binDir}.backup/, ${homeLink}.backup/`);
+  console.log(`Checkout kept in ${devkitDir}; delete it yourself to finish. Backups, if any: ${homeLink}.backup/`);
   console.log("Nothing run-manifest.sh installed was removed: see its --uninstall.");
 }
 
