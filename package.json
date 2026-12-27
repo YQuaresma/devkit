@@ -1,0 +1,16 @@
+{
+  "name": "yquaresma-devkit",
+  "version": "0.0.0",
+  "description": "Installer for the YQuaresma devkit",
+  "bin": {
+    "yquaresma-devkit": "npm/cli.js"
+  },
+  "files": [
+    "npm"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "repository": "github:YQuaresma/devkit",
+  "license": "UNLICENSED"
+}

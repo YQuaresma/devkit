@@ -1,0 +1,46 @@
+# CLI tier manifest for Debian, read line by line by run-manifest.sh (never sourced). One row per tool:
+#   name|channel|spec
+# Format and channel contract: install/channels/README.md. Rows are sorted by name;
+# run-manifest.sh decides the run order by channel. Keep the tool set identical to the other OS manifest.
+asdf|github-release|asdf-vm/asdf;amd64=asdf-{tag}-linux-amd64.tar.gz;arm64=asdf-{tag}-linux-arm64.tar.gz;extract=asdf
+awscli|apt|awscli;locate=aws
+azure-cli|apt|azure-cli;locate=az
+azurite|npm|azurite
+bat|apt|bat;bin=batcat
+build-essential|apt|build-essential
+ca-certificates|apt|ca-certificates
+claude-code|npm|@anthropic-ai/claude-code;locate=claude
+curl|apt|curl;bootstrap
+default-shell|login-shell|zsh
+direnv|apt|direnv
+dotnet-core|asdf|dotnet-core
+eza|apt|eza
+fzf|apt|fzf
+gh|apt|gh;bootstrap
+git|apt|git;bootstrap
+git-filter-repo|apt|git-filter-repo
+gitleaks|github-release|gitleaks/gitleaks;amd64=gitleaks_{version}_linux_x64.tar.gz;arm64=gitleaks_{version}_linux_arm64.tar.gz;extract=gitleaks
+gnupg|apt|gnupg;bootstrap;locate=gpg
+gojq|apt|gojq
+golang|asdf|golang
+google-cloud-cli|apt|google-cloud-cli;repo=google;locate=gcloud
+jq|apt|jq
+nano|apt|nano
+nerd-font-inconsolata|download-zip|ryanoasis/nerd-fonts;asset=Inconsolata.zip;dest=~/.local/share/fonts
+nodejs|asdf|nodejs
+oh-my-zsh|git-clone|https://github.com/ohmyzsh/ohmyzsh;dest=~/.oh-my-zsh
+omp|vendor-script|https://omp.sh/install;upgrade=omp update
+pnpm|asdf|pnpm
+powerlevel10k|git-clone|https://github.com/romkatv/powerlevel10k;dest=~/.oh-my-zsh-custom/themes/powerlevel10k
+python|uv|python
+rsync|apt|rsync
+software-properties-common|apt|software-properties-common
+terraform|asdf|terraform;repo=https://github.com/asdf-community/asdf-hashicorp.git
+unzip|apt|unzip
+uv|vendor-script|https://astral.sh/uv/install.sh;upgrade=uv self update
+yq|github-release|mikefarah/yq;amd64=yq_linux_amd64;arm64=yq_linux_arm64
+zip|apt|zip
+zoxide|apt|zoxide
+zsh|apt|zsh;bootstrap
+zsh-autosuggestions|git-clone|https://github.com/zsh-users/zsh-autosuggestions;dest=~/.oh-my-zsh-custom/plugins/zsh-autosuggestions
+zsh-syntax-highlighting|git-clone|https://github.com/zsh-users/zsh-syntax-highlighting;dest=~/.oh-my-zsh-custom/plugins/zsh-syntax-highlighting
