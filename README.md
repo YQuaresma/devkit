@@ -4,9 +4,14 @@ Installer for a developer machine (macOS and Debian): the package manifests and 
 
 > [!WARNING]
 > **These are one person's tools, not an installer you should run blind.**
-> `run-manifest.sh --install` uses `sudo` and is not additive-only: it installs the CLI tier from the OS
-> manifest, changes your **default login shell** to Zsh, and runs third-party installer scripts
-> (Homebrew's runs whatever upstream serves; the Zed and Herdr scripts are pinned by sha256 and run only after you confirm).
+> `run-manifest.sh --install` uses `sudo` and is not additive-only. It will:
+>
+> - install the CLI tier from the OS manifest
+> - change your **default login shell** to Zsh
+> - run third-party installer scripts:
+>   - Homebrew's runs whatever upstream serves
+>   - the Zed and Herdr scripts are pinned by sha256 and run only after you confirm
+>
 > Read `install/run-manifest.sh` and `install/channels/` first, or cherry-pick the parts you want.
 
 Working in this repo with an AI coding agent? Its rules live in [`AGENTS.md`](AGENTS.md):
