@@ -1,0 +1,26 @@
+# GUI apps for Debian, read line by line by run-manifest.sh --gui (never sourced). One row per app:
+#   name|channel|spec
+# Format and channel contract: install/channels/README.md. Rows are sorted by name; run-manifest.sh decides the run
+# order by channel. The names are the ones of macos.gui.manifest; macOS has more apps (Debian has no counterpart for
+# them), so this is a subset of it, except that docker-engine and docker-desktop are two independent rows where macOS
+# has the one docker-desktop row (the Docker Desktop cask, which bundles its own engine). flameshot (its Homebrew cask is
+# disabled, fails_gatekeeper_check) and solaar (Logitech receivers, Linux-only) have no macOS row either.
+# Vendor apt repos (repo=): their signing keys are pinned by fingerprint in install/channels/apt.sh.
+1password|apt|1password;repo=1password
+atom-material-icons-rider|jetbrains-plugin|com.mallowigi;ide=Rider
+atom-material-icons-webstorm|jetbrains-plugin|com.mallowigi;ide=WebStorm
+claude|apt|claude-desktop;repo=claude
+docker-desktop|apt|docker-desktop;repo=docker;deb=https://desktop.docker.com/linux/main/{arch}/docker-desktop-{arch}.deb;sha256-env=DOCKER_DESKTOP_SHA256;user-service=docker-desktop
+docker-engine|apt|docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin;repo=docker;group=docker;locate=docker
+firefox|apt|firefox;repo=mozilla
+flameshot|apt|flameshot
+ghostty|apt|ghostty;optional
+gitkraken|apt|gitkraken;deb=https://release.gitkraken.com/linux/gitkraken-amd64.deb;arch=amd64
+google-chrome|apt|google-chrome-stable;deb=https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb;arch=amd64
+helium-browser|apt|helium-bin;repo=helium
+herdr-app|vendor-script|https://releases.herdr.dev/app/install.sh;remove=~/.local/share/herdr-app,~/.local/bin/herdr-app,~/.local/share/applications/herdr-app.desktop,~/.local/share/icons/hicolor/scalable/apps/herdr-app.svg
+jetbrains-toolbox|app-tarball|https://data.services.jetbrains.com/products/releases?code=TBA&latest=true&type=release;title=JetBrains Toolbox;dir=jetbrains-toolbox;bin=bin/jetbrains-toolbox;strip=1;version=bin/build.txt;feed=.TBA[0].downloads.{arch};desktop=bin/jetbrains-toolbox.desktop;note=Launch it once from your app menu — Toolbox sets up its own autostart entry, icon, and jetbrains:// URI handler on first run.;amd64=linux;arm64=linuxARM64
+postman|app-tarball|https://dl.pstmn.io/download/latest/{arch};title=Postman;dir=Postman;bin=Postman;icon=app/resources/app/assets/icon.png;version=app/resources/app/package.json;amd64=linux64;arm64=linux_arm64
+solaar|apt|solaar
+visual-studio-code|apt|code;repo=vscode;locate=code
+zed|vendor-script|https://zed.dev/install.sh;reinstall;latest=https://cloud.zed.dev/releases/stable/latest/asset?asset=zed&os=linux&arch={machine};remove=~/.local/zed.app,~/.local/bin/zed,~/.local/share/applications/dev.zed.Zed.desktop

@@ -1,0 +1,31 @@
+# GUI apps for macOS, read line by line by run-manifest.sh --gui (never sourced). One row per app:
+#   name|channel|spec   (for a cask the name is the Homebrew cask name and the spec "--cask <cask>"; atom-material-icons-rider
+#   and atom-material-icons-webstorm are plugins, installed by Rider and WebStorm themselves through the jetbrains-plugin channel)
+# Format and channel contract: install/channels/README.md. Rows are sorted by name.
+# debian.gui.manifest is a subset of this file: Debian has no counterpart for etcher (its apt repo stops at
+# 1.14.3, which needs gconf packages current Debian and Ubuntu no longer ship), claude-duet (Mac, iPhone and Android
+# only), meetingbar, notion, rectangle, sourcetree and whatsapp, and its docker-engine and docker-desktop rows are the Debian side of the
+# docker-desktop row (the Docker Desktop cask, token docker-desktop).
+1password|brew|--cask 1password
+atom-material-icons-rider|jetbrains-plugin|com.mallowigi;ide=Rider
+atom-material-icons-webstorm|jetbrains-plugin|com.mallowigi;ide=WebStorm
+claude|brew|--cask claude
+claude-duet|brew|--cask claude-duet
+docker-desktop|brew|--cask docker-desktop
+etcher|brew|--cask etcher
+firefox|brew|--cask firefox
+ghostty|brew|--cask ghostty
+gitkraken|brew|--cask gitkraken
+google-chrome|brew|--cask google-chrome
+helium-browser|brew|--cask helium-browser
+herdr-app|brew|--cask herdr-app
+jetbrains-toolbox|brew|--cask jetbrains-toolbox
+meetingbar|brew|--cask meetingbar
+notion|brew|--cask notion
+orca|brew|--cask stablyai/orca/orca
+postman|brew|--cask postman
+rectangle|brew|--cask rectangle
+sourcetree|brew|--cask sourcetree
+visual-studio-code|brew|--cask visual-studio-code;locate=code
+whatsapp|brew|--cask whatsapp
+zed|brew|--cask zed

@@ -1,0 +1,62 @@
+# -----------------------------
+# Repo Ignore
+# -----------------------------
+# The test files and docs never use the word "work" (framework included); this keeps local work-machine files out.
+*[Ww][Oo][Rr][Kk]*
+# ...except the release workflow ("workflows" matches the pattern).
+!/.github/workflows/
+
+# -----------------------------
+# Generated snapshots (install/*.out)
+# -----------------------------
+*.out
+
+# -----------------------------
+# Secrets
+# -----------------------------
+# Patterns so an accidental `git add` of a credential file is a no-op rather than a disclosure.
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.kdbx
+id_*
+known_hosts
+.netrc
+.npmrc
+.pypirc
+credentials
+credentials.json
+secrets.json
+service-account*.json
+*secret*
+*credential*
+*token*
+.env
+.env.*
+!.env.example
+
+# -----------------------------
+# macOS system files
+# -----------------------------
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# -----------------------------
+# Temporary / editor files
+# -----------------------------
+*.swp
+*.swo
+*.bak
+*.orig
+*.rej
+Thumbs.db
+
+# -----------------------------
+# JetBrains
+# -----------------------------
+**/.idea/*
+*.iml

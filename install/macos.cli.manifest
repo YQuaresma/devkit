@@ -1,0 +1,43 @@
+# CLI tier manifest for macOS, read line by line by run-manifest.sh (never sourced). One row per tool:
+#   name|channel|spec
+# Format and channel contract: install/channels/README.md. Rows are sorted by name;
+# run-manifest.sh decides the run order by channel. Keep the tool set identical to the other OS manifest.
+asdf|brew|asdf
+awscli|brew|awscli;locate=aws
+azure-cli|brew|--cask azure-cli;locate=az
+azurite|brew|azurite
+bat|brew|bat
+claude-code|brew|--cask claude-code;locate=claude
+curl|system|-
+default-shell|login-shell|zsh
+direnv|brew|direnv
+dotnet-core|asdf|dotnet-core
+eza|brew|eza
+fzf|brew|fzf
+gh|brew|gh;bootstrap
+git|brew|git;bootstrap
+git-filter-repo|brew|git-filter-repo
+gitleaks|brew|gitleaks
+gnupg|brew|gnupg;bootstrap;locate=gpg
+gojq|brew|gojq
+golang|asdf|golang
+google-cloud-cli|brew|--cask gcloud-cli;locate=gcloud
+jq|brew|jq
+nano|brew|nano
+nerd-font-inconsolata|brew|--cask font-inconsolata-nerd-font
+nodejs|asdf|nodejs
+oh-my-zsh|git-clone|https://github.com/ohmyzsh/ohmyzsh;dest=~/.oh-my-zsh
+omp|brew|can1357/tap/omp
+pnpm|asdf|pnpm
+powerlevel10k|git-clone|https://github.com/romkatv/powerlevel10k;dest=~/.oh-my-zsh-custom/themes/powerlevel10k
+python|uv|python
+rsync|brew|rsync
+terraform|asdf|terraform;repo=https://github.com/asdf-community/asdf-hashicorp.git
+unzip|brew|unzip
+uv|brew|uv
+yq|brew|yq
+zip|brew|zip
+zoxide|brew|zoxide
+zsh|system|-
+zsh-autosuggestions|git-clone|https://github.com/zsh-users/zsh-autosuggestions;dest=~/.oh-my-zsh-custom/plugins/zsh-autosuggestions
+zsh-syntax-highlighting|git-clone|https://github.com/zsh-users/zsh-syntax-highlighting;dest=~/.oh-my-zsh-custom/plugins/zsh-syntax-highlighting
