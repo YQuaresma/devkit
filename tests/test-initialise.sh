@@ -3,48 +3,14 @@
 # It decides the OS from $OSTYPE and /etc/debian_version (not detect_os), neither of which can
 # be stubbed, so these tests run only on a macOS host; brew, gh, curl, the Homebrew installer
 # and xcode-select are stubs and the script runs as a copy in the sandbox (it deletes itself when
-# done). The gh stub's "clone" seeds a fake run-manifest.sh (records that it ran) next to the real
-# functions.sh, which the end-of-run prompt sources for confirm.
+# done). The script installs the prerequisites and prints the next steps; it never runs npx.
 # Run: bash tests/test-initialise.sh [name-substring...]
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 SRC="${REPO_ROOT}/install/initialise.sh"
 
-# run_tty TEXT CMD... — run CMD on a pseudo-terminal; TEXT is typed once the [y/N] prompt appears.
-run_tty() {
-    need_cmd python3
-    local text="$1"
-    shift
-    cat >"${TEST_TMP}/ptyrun.py" <<'PY'
-import os, pty, sys
-text, argv = sys.argv[1], sys.argv[2:]
-pid, fd = pty.fork()
-if pid == 0:
-    os.execvp(argv[0], argv)
-out, sent = b"", False
-while True:
-    try:
-        data = os.read(fd, 4096)
-    except OSError:
-        break
-    if not data:
-        break
-    out += data
-    if not sent and b"[y/N]" in out:
-        os.write(fd, text.encode())
-        sent = True
-_, status = os.waitpid(pid, 0)
-sys.stdout.buffer.write(out)
-sys.exit(os.WEXITSTATUS(status) if os.WIFEXITED(status) else 1)
-PY
-    # shellcheck disable=SC2034  # read by assert_out_has
-    OUT="$(python3 "${TEST_TMP}/ptyrun.py" "${text}" "$@" 2>&1 | tr -d '\r' | strip_ansi; exit "${PIPESTATUS[0]}")"
-    # shellcheck disable=SC2034  # read by assert_status
-    STATUS=$?
-}
-
 # setup — copy of the script at ~/initialise.sh, a PATH of stubs + system dirs, and a happy-path
 # toolchain (Homebrew's bin directories redirected into the sandbox): Command Line Tools present, brew reports nothing installed unless
-# $TEST_TMP/brew-has-<formula> exists, gh installed and already authenticated; and a stubbed npx leaves a fake ~/.devkit with install/run-manifest.sh and the real functions.sh.
+# $TEST_TMP/brew-has-<formula> exists, gh installed and already authenticated; and a stubbed npx records that it was called (it must not be).
 setup() {
     [[ "${OSTYPE}" == darwin* ]] || skip "initialise.sh branches on \$OSTYPE; macOS host required"
     [[ -f /etc/debian_version ]] && skip "host has /etc/debian_version"
@@ -67,55 +33,43 @@ case "$1 $2" in
     "auth login") cat >> "$TEST_TMP/gh-login-stdin" ;;
 esac
 exit 0'
-    # node is present and new enough; npx stands in for the devkit installer: it records its arguments and the
-    # git credential helper it was given, and leaves what the real one leaves (~/.devkit/{bin,install}).
+    # node is present and new enough; npx is only there to catch a call: the script must not run it.
     stub node 'echo "${NODE_MAJOR:-20}"'
-    stub npx '
-[[ -f "$TEST_TMP/npx-noop" ]] && exit 0
-echo "$GIT_CONFIG_VALUE_0" > "$TEST_TMP/npx-helper"
-mkdir -p "$HOME/.devkit/install" "$HOME/.devkit/bin"
-cp "'"${REPO_ROOT}"'/bin/functions.sh" "$HOME/.devkit/bin/functions.sh"
-printf "%s\n" "#!/usr/bin/env bash" "echo ran >> \"\$TEST_TMP/setup-ran\"" "exit \"\${SETUP_STATUS:-0}\"" > "$HOME/.devkit/install/run-manifest.sh"
-exit "${NPX_STATUS:-0}"'
+    stub npx 'exit 0'
+    # asdf: the nodejs plugin and a Node are present only when the test says so; the plugin checkout's HEAD (git) is the
+    # pinned commit unless ASDF_HEAD says otherwise; ASDF_VERSION picks which `asdf set` form the script uses.
+    stub asdf '
+case "$1" in
+    --version) echo "${ASDF_VERSION:-v0.20.3}"; exit 0 ;;
+esac
+case "$1 $2" in
+    "plugin list") [[ -f "$TEST_TMP/asdf-has-plugin" ]] && echo nodejs ;;
+    "list nodejs") [[ -f "$TEST_TMP/asdf-has-node" ]] && echo "  *22.1.0" ;;
+esac
+exit 0'
+    stub git 'case "$*" in *"rev-parse HEAD") echo "${ASDF_HEAD:-779c8dc84b3bdab38c2c80622d315c2c3267f74b}" ;; *) exec /usr/bin/git "$@" ;; esac'
     unset GH_TOKEN_FILE
 }
 
-t_a_fresh_machine_installs_the_devkit_through_npx_and_deletes_itself() {
+t_a_fresh_machine_prints_the_next_steps_never_runs_npx_and_deletes_itself() {
     setup
     run bash "${SCRIPT}"
     assert_status 0
     assert_out_has "Bootstrap complete."
+    assert_out_has "npx 'github:YQuaresma/devkit#semver:*'"
     assert_out_has "bash ~/.devkit/install/run-manifest.sh --install"
-    assert_eq "--yes github:YQuaresma/devkit#semver:* install" "$(calls npx)"
-    assert_file_is "${TEST_TMP}/npx-helper" '!gh auth git-credential'
+    assert_out_lacks "[y/N]"
+    assert_eq "" "$(calls npx)" "npx must not run"
     ! calls gh | grep -q '^repo clone' || fail "no repo is cloned with gh"
-    assert_missing "${HOME}/.dotfiles"
+    assert_missing "${HOME}/.devkit"
     assert_missing "${SCRIPT}"
 }
 
-t_an_installed_devkit_is_not_installed_again() {
-    setup
-    mkdir -p "${HOME}/.devkit/install"
-    : > "${HOME}/.devkit/install/run-manifest.sh"
-    run bash "${SCRIPT}"
-    assert_status 0
-    assert_out_has "~/.devkit already installed — skipping."
-    assert_eq "" "$(calls npx)" "npx must not run"
-}
-
-t_an_old_node_stops_before_the_devkit_install() {
+t_an_old_node_stops_the_run_and_keeps_the_script_for_a_retry() {
     setup
     NODE_MAJOR=16 run bash "${SCRIPT}"
     assert_status 1
     assert_out_has "needs Node 18 or later"
-    assert_eq "" "$(calls npx)" "npx must not run"
-    [[ -f "${SCRIPT}" ]] || fail "the script must stay so the run can be repeated"
-}
-
-t_a_failing_devkit_install_stops_the_run_and_keeps_the_script_for_a_retry() {
-    setup
-    NPX_STATUS=1 run bash "${SCRIPT}"
-    assert_status 1
     assert_out_lacks "Bootstrap complete."
     [[ -f "${SCRIPT}" ]] || fail "the script must stay so the run can be repeated"
 }
@@ -236,79 +190,119 @@ t_homebrew_present_but_no_command_line_tools_stops_before_installing_anything() 
 
 # -------------------------------------------------------------- macOS base tools
 
-t_git_gnupg_and_node_come_from_homebrew_in_order_with_no_xcode_select_install() {
+t_git_gnupg_and_asdf_come_from_homebrew_in_order_with_no_node_formula_and_no_xcode_select_install() {
     setup
     run bash "${SCRIPT}"
     assert_status 0
-    assert_eq $'list --formula --versions git\ninstall git\nlist --formula --versions gnupg\ninstall gnupg\nlist --formula --versions node\ninstall node' "$(calls brew)"
+    assert_eq $'list --formula --versions git\ninstall git\nlist --formula --versions gnupg\ninstall gnupg\nlist --formula --versions asdf\ninstall asdf' "$(calls brew)"
     ! calls xcode-select | grep -q -- '--install' || fail "xcode-select --install must not run"
     assert_out_lacks "re-run this script"
 }
 
 t_formulae_already_installed_by_homebrew_are_not_reinstalled() {
     setup
-    : > "${TEST_TMP}/brew-has-git"; : > "${TEST_TMP}/brew-has-gnupg"; : > "${TEST_TMP}/brew-has-node"
+    : > "${TEST_TMP}/brew-has-git"; : > "${TEST_TMP}/brew-has-gnupg"; : > "${TEST_TMP}/brew-has-asdf"
     run bash "${SCRIPT}"
     assert_status 0
     assert_out_has "git already installed (Homebrew)."
     assert_out_has "gnupg already installed (Homebrew)."
+    assert_out_has "asdf already installed (Homebrew)."
     ! calls brew | grep -q '^install' || fail "nothing should be installed: $(calls brew)"
 }
 
-# -------------------------------------------------------------- hand-off to run-manifest.sh
+# -------------------------------------------------------------- Node through asdf
 
-t_answering_yes_runs_setup_after_the_script_has_deleted_itself() {
-    setup
-    run_tty $'y\n' bash "${SCRIPT}"
-    assert_status 0
-    assert_out_has "Bootstrap complete."
-    assert_file_is "${TEST_TMP}/setup-ran" ran
-    assert_missing "${SCRIPT}"
-}
-
-t_a_failing_setup_propagates_its_status_and_the_script_is_still_deleted() {
-    setup
-    SETUP_STATUS=3 run_tty $'y\n' bash "${SCRIPT}"
-    assert_status 3
-    assert_file_is "${TEST_TMP}/setup-ran" ran
-    assert_missing "${SCRIPT}"
-}
-
-t_answering_no_skips_setup_and_prints_the_command() {
-    setup
-    run_tty $'n\n' bash "${SCRIPT}"
-    assert_status 0
-    assert_missing "${TEST_TMP}/setup-ran"
-    assert_out_has "bash ~/.devkit/install/run-manifest.sh --install"
-    assert_missing "${SCRIPT}"
-}
-
-t_pressing_enter_at_the_prompt_declines_setup() {
-    setup
-    run_tty $'\n' bash "${SCRIPT}"
-    assert_status 0
-    assert_missing "${TEST_TMP}/setup-ran"
-    assert_out_has "Skipped."
-}
-
-t_without_a_tty_setup_is_skipped_with_a_hint_and_never_prompts() {
+t_node_is_installed_through_asdf_with_the_pinned_plugin_and_made_global() {
     setup
     run bash "${SCRIPT}"
     assert_status 0
-    assert_out_has "Not an interactive shell — skipping the install."
-    assert_out_has "bash ~/.devkit/install/run-manifest.sh --install"
-    assert_out_lacks "[y/N]"
-    assert_missing "${TEST_TMP}/setup-ran"
-    assert_missing "${SCRIPT}"
+    assert_eq $'plugin add nodejs https://github.com/asdf-vm/asdf-nodejs.git\nplugin update nodejs 779c8dc84b3bdab38c2c80622d315c2c3267f74b\ninstall nodejs latest\nset -u nodejs latest' \
+        "$(calls asdf | grep -E '^(plugin add|plugin update|install|set|global)')"
+    ! calls brew | grep -q 'node$' || fail "no Homebrew node formula: $(calls brew)"
+    assert_out_has 'export PATH="$HOME/.asdf/shims:$HOME/.local/bin:$PATH"'
 }
 
-t_without_a_devkit_to_hand_off_to_setup_is_not_offered() {
+t_an_existing_asdf_node_is_left_alone() {
     setup
-    : > "${TEST_TMP}/npx-noop"
+    : > "${TEST_TMP}/asdf-has-node"
     run bash "${SCRIPT}"
     assert_status 0
-    assert_out_has "~/.devkit doesn't contain install/run-manifest.sh"
-    assert_out_lacks "[y/N]"
+    assert_out_has "Node already installed through asdf."
+    ! calls asdf | grep -qE '^(plugin add|plugin update|install|set|global)' || fail "nothing to install: $(calls asdf)"
+}
+
+t_an_existing_nodejs_plugin_is_updated_to_the_pin_not_added_again() {
+    setup
+    : > "${TEST_TMP}/asdf-has-plugin"
+    run bash "${SCRIPT}"
+    assert_status 0
+    ! calls asdf | grep -q '^plugin add' || fail "the plugin is already there"
+    calls asdf | grep -qx 'plugin update nodejs 779c8dc84b3bdab38c2c80622d315c2c3267f74b' || fail "the plugin must be moved to the pin"
+}
+
+t_a_plugin_that_is_not_at_the_pinned_commit_stops_the_run_before_installing_node() {
+    setup
+    ASDF_HEAD=$(printf '0%.0s' {1..40}) run bash "${SCRIPT}"
+    assert_status 1
+    assert_out_has "not the pinned 779c8dc84b3bdab38c2c80622d315c2c3267f74b"
+    ! calls asdf | grep -q '^install nodejs' || fail "Node must not be installed from an unpinned plugin"
+    [[ -f "${SCRIPT}" ]] || fail "the script must stay so the run can be repeated"
+}
+
+t_an_asdf_before_0_16_makes_node_global_with_asdf_global() {
+    setup
+    ASDF_VERSION=v0.15.0 run bash "${SCRIPT}"
+    assert_status 0
+    calls asdf | grep -qx 'global nodejs latest' || fail "expected asdf global: $(calls asdf)"
+    ! calls asdf | grep -q '^set ' || fail "asdf set does not exist before 0.16"
+}
+
+# install_asdf_release is the Debian branch; it does not read $OSTYPE, so it runs here with its inputs stubbed.
+asdf_release_fixture() {
+    PATH="${STUB_DIR}:/usr/bin:/bin:/usr/sbin:/sbin"
+    eval "$(grep -E '^ASDF_(TAG|SHA256_AMD64|SHA256_ARM64)=' "${SRC}")"
+    load_function "${SRC}" install_asdf_release
+    mkdir -p "${TEST_TMP}/pkg" && printf '#!/bin/sh\necho asdf\n' > "${TEST_TMP}/pkg/asdf"
+    tar -czf "${TEST_TMP}/asdf.tgz" -C "${TEST_TMP}/pkg" asdf
+    stub uname 'echo "${FAKE_ARCH:-x86_64}"'
+    stub sha256sum 'shasum -a 256 "$@"'
+    stub curl 'out=""; while [[ $# -gt 0 ]]; do [[ "$1" == -o ]] && out="$2"; shift; done; cp "'"${TEST_TMP}"'/asdf.tgz" "$out"'
+}
+
+t_the_debian_asdf_release_is_installed_when_its_sha256_matches_the_pin() {
+    asdf_release_fixture
+    # shellcheck disable=SC2034  # read by install_asdf_release
+    ASDF_SHA256_AMD64="$(shasum -a 256 "${TEST_TMP}/asdf.tgz" | awk '{print $1}')"
+    run install_asdf_release
+    assert_status 0
+    [[ -x "${HOME}/.local/bin/asdf" ]] || fail "asdf must land in ~/.local/bin"
+    assert_out_has "Installing asdf ${ASDF_TAG}"
+    calls curl | grep -q -- "--proto =https --proto-redir =https --tlsv1.2 -fsSL -o .*https://github.com/asdf-vm/asdf/releases/download/${ASDF_TAG}/asdf-${ASDF_TAG}-linux-amd64.tar.gz" \
+        || fail "unexpected download: $(calls curl)"
+}
+
+t_the_debian_asdf_release_is_refused_when_its_sha256_differs_from_the_pin() {
+    asdf_release_fixture
+    run install_asdf_release
+    assert_status 1
+    assert_out_has "does not match the pinned sha256"
+    assert_missing "${HOME}/.local/bin/asdf"
+}
+
+t_the_debian_asdf_release_follows_the_machine_architecture_and_skips_an_installed_asdf() {
+    asdf_release_fixture
+    FAKE_ARCH=aarch64 run install_asdf_release
+    assert_out_has "does not match the pinned sha256"
+    calls curl | grep -q "linux-arm64.tar.gz" || fail "arm64 machines need the arm64 asset: $(calls curl)"
+    FAKE_ARCH=riscv64 run install_asdf_release
+    assert_status 1
+    assert_out_has "No asdf release for riscv64."
+    mkdir -p "${HOME}/.local/bin" && : > "${HOME}/.local/bin/asdf" && chmod +x "${HOME}/.local/bin/asdf"
+    : > "${TEST_TMP}/calls-curl"
+    run install_asdf_release
+    assert_status 0
+    assert_out_has "asdf already installed"
+    assert_not_called curl
 }
 
 # -------------------------------------------------------------- the self-delete
@@ -326,7 +320,6 @@ t_a_copy_inside_a_git_work_tree_is_not_deleted() {
 t_a_copy_reached_through_the_devkit_links_is_not_deleted() {
     setup
     mkdir -p "${HOME}/checkout/install" "${HOME}/.devkit"      # not a git repo: only the ~/.devkit path rule applies
-    : > "${HOME}/checkout/install/run-manifest.sh"
     cp "${SCRIPT}" "${HOME}/checkout/install/initialise.sh"
     ln -s "${HOME}/checkout/install" "${HOME}/.devkit/install"
     run bash "${HOME}/.devkit/install/initialise.sh"
