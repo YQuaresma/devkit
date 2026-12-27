@@ -208,14 +208,16 @@ ZSH_COMPDUMP="${XDG_CACHE_HOME:-$HOME/.cache}/zcompdump"
 # -------------------------------------------------------------------
 # SECTION: Load Oh My Zsh & Powerlevel10k
 # -------------------------------------------------------------------
-[[ -s "$ZSH/oh-my-zsh.sh" ]] && source "$ZSH/oh-my-zsh.sh"
-[[ -f ~/.p10k.zsh ]] && source ~/.p10k.zsh
+# oh-my-zsh, the theme and the plugins are pinned to a commit by their devkit
+# manifest rows; source them only if you own the entry file.
+[[ -O "$ZSH/oh-my-zsh.sh" && -s "$ZSH/oh-my-zsh.sh" ]] && source "$ZSH/oh-my-zsh.sh"
+[[ -O ~/.p10k.zsh ]] && source ~/.p10k.zsh
 
 # -------------------------------------------------------------------
 # SECTION: FZF Key Bindings & Completion
 # -------------------------------------------------------------------
 # ~/.fzf.zsh (written by fzf's installer) checks for fzf itself.
-[[ -f ~/.fzf.zsh ]] && source ~/.fzf.zsh
+[[ -O ~/.fzf.zsh ]] && source ~/.fzf.zsh
 export FZF_DEFAULT_OPTS="--height 40% --layout=reverse --border"
 
 # -------------------------------------------------------------------
@@ -256,12 +258,12 @@ fi
 # SECTION: Private Functions & Variables
 # -------------------------------------------------------------------
 # Never commit ~/.zshrc.private: it holds secrets and machine-specific values.
-[[ -f ~/.zshrc.private ]] && source ~/.zshrc.private
+[[ -O ~/.zshrc.private ]] && source ~/.zshrc.private
 
 # -------------------------------------------------------------------
 # SECTION: Aliases
 # -------------------------------------------------------------------
-[[ -f ~/.zshrc.alias ]] && source ~/.zshrc.alias
+[[ -O ~/.zshrc.alias ]] && source ~/.zshrc.alias
 
 # -------------------------------------------------------------------
 # SECTION: Syntax Highlighting (Keep Last)
@@ -269,7 +271,7 @@ fi
 # zsh-syntax-highlighting registers a zle-line-pre-redraw hook (zsh > 5.8) and
 # must come after anything else that adds ZLE hooks or widgets, so it stays at
 # the very end of this file.
-if [[ -f "$ZSH_CUSTOM/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh" ]]; then
+if [[ -O "$ZSH_CUSTOM/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh" ]]; then
     source "$ZSH_CUSTOM/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh"
     ZSH_HIGHLIGHT_STYLES[globbing]='fg=214'
 fi
