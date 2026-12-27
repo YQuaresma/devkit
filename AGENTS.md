@@ -9,7 +9,7 @@ Look things up rather than expecting them here:
 - [`install/channels/README.md`](install/channels/README.md): the manifest row format, every spec option, the channel contract.
 - `bin/functions.sh`: the shared helpers.
 
-This repo holds only the manifests, the installers and the shared helpers (`bin/functions.sh`). The system updater and cleanup scripts (`sys-update.sh`, `sys-cleanup.sh`, `sys-remove-dsstore.sh`), shell, git, editor and other config, the symlinks into `$HOME`, and the Pi-hole scripts live in the dotfiles repo; do not add them here.
+This repo holds only the manifests, the installers and the shared helpers (`bin/functions.sh`). Do not add shell, git or editor config, system updaters or cleanup scripts here.
 
 ## Adding things
 
@@ -18,7 +18,7 @@ This repo holds only the manifests, the installers and the shared helpers (`bin/
 - **A vendor apt repo**: a new `repo=` id in `_apt_repo_load` (`install/channels/_apt-repos.sh`) with the vendor's pinned primary fingerprint.
 - **An install script** (only for an opt-in extra no manifest row can express):
   1. Create `install/<name>.sh` taking `--install` and `--uninstall` (usage and exit 1 otherwise); it works on both OSes (`detect_os`), and `--uninstall` fully reverses `--install`.
-  2. Add env vars, paths or init hooks to the dotfiles repo's `.zshrc` (and `.bashrc`) inside the existing OS conditionals.
+  2. Name any env var, path or shell init hook it needs in the README; this repo does not edit shell config.
   3. Document it in the README; print its command there, since nothing runs it automatically.
   Done when `bash tests/test-static.sh` passes with the script named in the README.
 - **A script under `install/`**: source `functions.sh` (`${SCRIPT_DIR}/../bin/functions.sh` from `install/`) and use its helpers: `error_abort`, `require_os`, `backup_path` for every backup, `validate_input` for every untrusted value. Name the script in the README (`test-static.sh` fails otherwise) and give it a `tests/test-<name>.sh`.
@@ -28,14 +28,13 @@ This repo holds only the manifests, the installers and the shared helpers (`bin/
 - `npm/cli.js` is the whole installer (`package.json` `files` ships only `npm/`). It clones and links `bin/` and `install/` into `~/.devkit`, and nothing else: never make it run `run-manifest.sh` or any gate-protected step, and never make it link more of the repo into `~/.devkit`, or replace a `~/.devkit` link that points anywhere but at the checkout.
 - `tests/test-cli.sh` drives it against a local origin; it needs `node` and skips without it.
 - Releases are tags `^v[0-9]+\.[0-9]+\.[0-9]+$` (one rule, in `cli.js`, `scripts/release.sh` and `release.yml`) cut by `scripts/release.sh` (a POSIX `sh` script, so `test-static.sh` does not scan it) as **signed** tags (`git tag -s`). `cli.js` `install` and `upgrade` verify the tag against `npm/release-key.asc` and the pinned fingerprint in a throwaway keyring and refuse otherwise; the only override is the test-only `DEVKIT_TEST_RELEASE_KEY_FILE` + `DEVKIT_TEST_RELEASE_FPR` pair, used by `tests/test-cli.sh`. `package.json` keeps `0.0.0`; do not edit the version.
-- `sys-update.sh` (dotfiles repo) upgrades a checkout of this repo by running the local `npm/cli.js check` and `upgrade <tag>` after its own review, never `npx`; keep that command line (`check`, `upgrade vX.Y.Z`, exit codes 0/1/2) stable. Text from git is stripped of control characters before printing (`cli.js` `clean`).
+- Other tools call the local `npm/cli.js` (`check`, `upgrade vX.Y.Z`, exit codes 0/1/2), never `npx`; keep that command line stable. Text from git is stripped of control characters before printing (`cli.js` `clean`).
 
 ## Paths and links
 
-- `$HOME/.devkit` is a real folder holding links to the clone's `bin/` and `install/` (made by the npx installer; the clone lives wherever `DEVKIT_REPO_DIR` says), and `$HOME/.dotfiles` is the dotfiles clone. Scripts use those two paths or derive the repo root from their own location (`pwd -P`); no hardcoded paths.
-- Nothing here is linked into `$HOME`. The dotfiles repo's shell config calls `~/.devkit/install/run-manifest.sh`, its `sys-update.sh` runs it after upgrading this repo, and its scripts source `~/.devkit/bin/functions.sh`. Renaming or moving those means changing the dotfiles repo too.
-- `bin/functions.sh` is the one copy of the shared helpers: the dotfiles repo's scripts source it from `~/.devkit/bin` (`$DEVKIT_DIR` overrides), so a change to a helper can break them. Run the dotfiles tests too.
-- The dotfiles' `sys-symlinks.sh` is only called (`--check` after an install); this repo never edits dotfiles.
+- `$HOME/.devkit` is a real folder holding links to the clone's `bin/` and `install/` (made by the npx installer; the clone lives wherever `DEVKIT_REPO_DIR` says). Scripts use that path or derive the repo root from their own location (`pwd -P`); no hardcoded paths.
+- Nothing here is linked into `$HOME`. Other tools may call `~/.devkit/install/run-manifest.sh` and source `~/.devkit/bin/functions.sh`: renaming or moving either breaks them.
+- `bin/functions.sh` is the one copy of the shared helpers; other tools source it from `~/.devkit/bin` (`$DEVKIT_DIR` overrides), so a change to a helper can break them.
 
 ## Safety invariants
 

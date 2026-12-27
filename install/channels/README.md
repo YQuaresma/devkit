@@ -106,7 +106,7 @@ Rules:
   run before an upgrade there). `--refresh-keys` reaches the channels as `CLI_REFRESH_KEYS=1`; `run-manifest.sh` also exports
   `DEBIAN_FRONTEND=noninteractive` on Debian, so no apt call prompts.
 - A `deb=` row skips the `--upgrade` download while the vendor's stamp (ETag and Last-Modified, or the versioned URL a
-  redirect names; `_dl_remote_stamp` in `_download.sh`) matches the one kept in `~/.local/state/dotfiles/stamps/<row>` from
+  redirect names; `_dl_remote_stamp` in `_download.sh`) matches the one kept in `~/.local/state/devkit/stamps/<row>` from
   the last install; an `app-tarball` row, whose url is versioned and pinned, keeps that url there and skips the download
   while it is the pinned one. A GUI `--uninstall` on Debian ends with one
   `apt-get autoremove -y`.
