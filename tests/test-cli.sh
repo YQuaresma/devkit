@@ -134,6 +134,113 @@ t_check_reports_a_newer_release_with_status_1_and_up_to_date_with_0() {
     assert_out_has "release v1.0.1 is available"
 }
 
+# seed_release TAG CONTENT — a release whose .zshrc.seed holds CONTENT.
+seed_release() {
+    printf '%s\n' "$2" > "${ORIGIN}/.zshrc.seed"
+    git -C "${ORIGIN}" add .zshrc.seed
+    release "$1"
+}
+
+t_install_puts_the_seed_at_zshrc_and_keeps_no_backup_when_there_was_none() {
+    setup_origin
+    seed_release v1.1.0 "seed one"
+    cli install
+    assert_status 0
+    assert_out_has "installed ~/.zshrc from .zshrc.seed"
+    assert_file_is "${HOME}/.zshrc" "seed one"
+    assert_mode "${HOME}/.zshrc" 600
+    assert_eq "" "$(ls -d "${HOME}"/.zshrc.bak-* 2>/dev/null)" "no backup without an earlier file"
+}
+
+t_install_backs_up_a_different_zshrc_and_does_it_only_once() {
+    setup_origin
+    seed_release v1.1.0 "seed one"
+    echo "mine" > "${HOME}/.zshrc"
+    cli install
+    assert_status 0
+    assert_out_has "backed up ~/.zshrc to ${HOME}/.zshrc.bak-"
+    assert_file_is "${HOME}/.zshrc" "seed one"
+    local bak; bak="$(ls "${HOME}"/.zshrc.bak-*)"
+    assert_file_is "${bak}" "mine"
+    assert_mode "${bak}" 600
+    cli install
+    assert_status 0
+    assert_out_lacks "backed up ~/.zshrc"
+    assert_out_lacks "installed ~/.zshrc"
+    assert_eq 1 "$(ls "${HOME}"/.zshrc.bak-* | wc -l | tr -d ' ')" "an identical ~/.zshrc must not be backed up again"
+}
+
+t_install_leaves_an_identical_zshrc_alone_even_through_a_link() {
+    setup_origin
+    seed_release v1.1.0 "seed one"
+    echo "seed one" > "${TEST_TMP}/real-zshrc"
+    ln -s "${TEST_TMP}/real-zshrc" "${HOME}/.zshrc"
+    cli install
+    assert_status 0
+    assert_symlink "${HOME}/.zshrc" "${TEST_TMP}/real-zshrc"
+    assert_eq "" "$(ls -d "${HOME}"/.zshrc.bak-* 2>/dev/null)" "an identical file is not replaced"
+}
+
+t_install_writes_the_seed_through_a_zshrc_link_and_keeps_the_link() {
+    setup_origin
+    seed_release v1.1.0 "seed one"
+    echo "managed elsewhere" > "${TEST_TMP}/real-zshrc"
+    ln -s "${TEST_TMP}/real-zshrc" "${HOME}/.zshrc"
+    cli install
+    assert_status 0
+    assert_out_has "through the ~/.zshrc link"
+    assert_symlink "${HOME}/.zshrc" "${TEST_TMP}/real-zshrc"
+    assert_file_is "${TEST_TMP}/real-zshrc" "seed one"
+    assert_file_is "$(ls "${HOME}"/.zshrc.bak-*)" "managed elsewhere"
+    [[ ! -L "$(ls "${HOME}"/.zshrc.bak-*)" ]] || fail "the backup must be a copy, not a link"
+    assert_mode "$(ls "${HOME}"/.zshrc.bak-*)" 600
+    cli install
+    assert_status 0
+    assert_out_lacks "copied ~/.zshrc"
+    assert_out_lacks "through the ~/.zshrc link"
+    assert_eq 1 "$(ls "${HOME}"/.zshrc.bak-* | wc -l | tr -d ' ')" "a link whose content is already backed up is not copied again"
+}
+
+t_install_leaves_zshrc_alone_when_asked_or_when_the_release_has_no_seed() {
+    setup_origin
+    echo "mine" > "${HOME}/.zshrc"
+    cli install
+    assert_status 0
+    assert_file_is "${HOME}/.zshrc" "mine"
+    seed_release v1.1.0 "seed one"
+    git -C "${CHECKOUT}" fetch -q --tags origin && git -C "${CHECKOUT}" merge -q --ff-only v1.1.0
+    DEVKIT_SKIP_ZSHRC=1 cli install
+    assert_status 0
+    assert_file_is "${HOME}/.zshrc" "mine"
+    assert_eq "" "$(ls -d "${HOME}"/.zshrc.bak-* 2>/dev/null)" "skipped means no backup either"
+}
+
+t_upgrade_refreshes_zshrc_only_when_the_seed_changed() {
+    setup_origin
+    seed_release v1.1.0 "seed one"
+    cli install
+    release v1.1.1
+    cli upgrade
+    assert_status 0
+    assert_out_lacks "installed ~/.zshrc"
+    assert_file_is "${HOME}/.zshrc" "seed one"
+    seed_release v1.2.0 "seed two"
+    cli upgrade
+    assert_status 0
+    assert_out_has "backed up ~/.zshrc"
+    assert_file_is "${HOME}/.zshrc" "seed two"
+    assert_file_is "$(ls "${HOME}"/.zshrc.bak-*)" "seed one"
+}
+
+t_uninstall_does_not_touch_zshrc() {
+    setup_origin
+    seed_release v1.1.0 "seed one"
+    cli install
+    cli uninstall
+    assert_status 0
+    assert_file_is "${HOME}/.zshrc" "seed one"
+}
+
 t_upgrade_fast_forwards_to_the_latest_release() {
     setup_origin
     cli install

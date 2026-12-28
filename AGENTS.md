@@ -9,7 +9,7 @@ Look things up rather than expecting them here:
 - [`install/channels/README.md`](install/channels/README.md): the manifest row format, every spec option, the channel contract.
 - `bin/functions.sh`: the shared helpers.
 
-This repo holds only the manifests, the installers and the shared helpers (`bin/functions.sh`). Do not add shell, git or editor config, system updaters or cleanup scripts here.
+This repo holds only the manifests, the installers and the shared helpers (`bin/functions.sh`). Do not add git or editor config, system updaters or cleanup scripts here. The one shell config is `.zshrc.seed`, which the npx installer puts at `~/.zshrc`.
 
 ## Adding things
 
@@ -25,7 +25,8 @@ This repo holds only the manifests, the installers and the shared helpers (`bin/
 
 ## The npx installer
 
-- `npm/cli.js` is the whole installer (`package.json` `files` ships only `npm/`). It clones and links `bin/` and `install/` into `~/.devkit`, and nothing else: never make it run `run-manifest.sh` or any gate-protected step, and never make it link more of the repo into `~/.devkit`, or replace a `~/.devkit` link that points anywhere but at the checkout.
+- `npm/cli.js` is the whole installer (`package.json` `files` ships only `npm/`). It clones and links `bin/` and `install/` into `~/.devkit`, and `install` and `upgrade` put `.zshrc.seed` at `~/.zshrc` (`applyZshrc`), and nothing else: never make it run `run-manifest.sh` or any gate-protected step, never make it link more of the repo into `~/.devkit`, or replace a `~/.devkit` link that points anywhere but at the checkout.
+- `applyZshrc` writes only when `~/.zshrc` differs from the seed, first moves the old regular file to `~/.zshrc.bak-<timestamp>`, never replaces a `~/.zshrc` that is a link (managed elsewhere; it copies the target's content to a backup, then writes the seed into the target and keeps the link), never overwrites a backup, sets mode 600 on both files, and skips when `DEVKIT_SKIP_ZSHRC=1`. `uninstall` leaves `~/.zshrc` and its backups alone. Keep it that way; `tests/test-cli.sh` pins each.
 - `tests/test-cli.sh` drives it against a local origin; it needs `node` and skips without it.
 - Releases are tags `^v[0-9]+\.[0-9]+\.[0-9]+$` (one rule, in `cli.js`, `scripts/release.sh` and `release.yml`) cut by `scripts/release.sh` (a POSIX `sh` script, so `test-static.sh` does not scan it) as **signed** tags (`git tag -s`). `cli.js` `install` and `upgrade` verify the tag against `npm/release-key.asc` and the pinned fingerprint in a throwaway keyring and refuse otherwise; the only override is the test-only `DEVKIT_TEST_RELEASE_KEY_FILE` + `DEVKIT_TEST_RELEASE_FPR` pair, used by `tests/test-cli.sh`. `package.json` keeps `0.0.0`; do not edit the version.
 - Other tools call the local `npm/cli.js` (`check`, `upgrade vX.Y.Z`, exit codes 0/1/2), never `npx`; keep that command line stable. Text from git is stripped of control characters before printing (`cli.js` `clean`).
@@ -33,7 +34,7 @@ This repo holds only the manifests, the installers and the shared helpers (`bin/
 ## Paths and links
 
 - `$HOME/.devkit` is a real folder holding links to the clone's `bin/` and `install/` (made by the npx installer; the clone lives wherever `DEVKIT_REPO_DIR` says). Scripts use that path or derive the repo root from their own location (`pwd -P`); no hardcoded paths.
-- Nothing here is linked into `$HOME`. Other tools may call `~/.devkit/install/run-manifest.sh` and source `~/.devkit/bin/functions.sh`: renaming or moving either breaks them.
+- Nothing here is linked into `$HOME` (the npx installer copies `.zshrc.seed` to `~/.zshrc`, see above). Other tools may call `~/.devkit/install/run-manifest.sh` and source `~/.devkit/bin/functions.sh`: renaming or moving either breaks them.
 - `bin/functions.sh` is the one copy of the shared helpers; other tools source it from `~/.devkit/bin` (`$DEVKIT_DIR` overrides), so a change to a helper can break them.
 
 ## Safety invariants
