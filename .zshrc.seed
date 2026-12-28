@@ -1,0 +1,176 @@
+# ~/.zshrc — Cross-platform (macOS + Linux)
+
+# -------------------------------------------------------------------
+# SECTION: Powerlevel10k Instant Prompt
+# -------------------------------------------------------------------
+# Must stay at the very top: everything below runs behind the instant prompt.
+if [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]; then
+    source "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh"
+fi
+
+# -------------------------------------------------------------------
+# SECTION: Detect OS
+# -------------------------------------------------------------------
+case "$OSTYPE" in
+    linux-gnu*) OS="linux" ;;   # Debian/Linux
+    darwin*)    OS="macos" ;;   # macOS
+    *)          OS="unknown" ;;
+esac
+
+# -------------------------------------------------------------------
+# SECTION: Homebrew PATH (macOS)
+# -------------------------------------------------------------------
+if [[ "$OS" == "macos" ]]; then
+    for _prefix in /opt/homebrew /usr/local; do
+        [[ -x "$_prefix/bin/brew" ]] && { export HOMEBREW_PREFIX="$_prefix"; break; }  # lets the brew plugin skip `brew --prefix` (~30 ms)
+    done
+    unset _prefix
+    if [[ -n "$HOMEBREW_PREFIX" ]]; then
+        # zip and unzip are keg-only (same versions as Apple's): put them ahead of /usr/bin
+        path=("$HOMEBREW_PREFIX"/opt/{zip,unzip}/bin "$HOMEBREW_PREFIX/bin" $path)
+    fi
+    export HOMEBREW_NO_ENV_HINTS=1
+fi
+
+# -------------------------------------------------------------------
+# SECTION: Environment Variables
+# -------------------------------------------------------------------
+export CLICOLOR=1                     # colored ls output (BSD/macOS)
+export EDITOR=nano                    # git follows $EDITOR
+export GPG_TTY="$TTY"                 # $TTY, not $(tty): the p10k instant prompt redirects stdin
+export GH_NO_UPDATE_NOTIFIER=1        # no update notice from the gh CLI
+export DOTNET_CLI_TELEMETRY_OPTOUT=1  # no usage telemetry from the .NET CLI
+export EZA_COLORS="da=38;5;208"       # eza: dates in orange
+
+# -------------------------------------------------------------------
+# SECTION: History Options
+# -------------------------------------------------------------------
+# oh-my-zsh already sets the usual history options (SHARE_HISTORY, HIST_IGNORE_DUPS,
+# HIST_IGNORE_SPACE, HIST_EXPIRE_DUPS_FIRST, ...); only the rest is set here.
+HISTSIZE=60000                # in memory; above SAVEHIST so duplicates expire first
+SAVEHIST=10000                # on disk: fewer secrets piling up in the file
+setopt HIST_REDUCE_BLANKS     # remove superfluous blanks
+
+# Best effort: keep lines with an obvious secret out of the history file. Start a
+# command with a space (HIST_IGNORE_SPACE) for anything this pattern misses.
+HISTORY_IGNORE='*(TOKEN|PASSWORD|PASSWD|SECRET|API_KEY|APIKEY|ACCESS_KEY)=*|*[Aa]uthorization:*|*[Bb]earer *'
+
+# -------------------------------------------------------------------
+# SECTION: pnpm
+# -------------------------------------------------------------------
+if [[ "$OS" == "macos" ]]; then
+    export PNPM_HOME="$HOME/Library/pnpm"
+else
+    export PNPM_HOME="$HOME/.local/share/pnpm"
+fi
+
+# -------------------------------------------------------------------
+# SECTION: PATH
+# -------------------------------------------------------------------
+# Highest priority first. asdf shims lead so pinned versions win; your own dirs come
+# after the system ones so nothing dropped there can shadow git, ssh or sudo.
+
+typeset -U path PATH  # keep entries unique; the first copy wins
+path=(
+    "$HOME/.asdf/shims"    # asdf: node, go, terraform, pnpm, dotnet
+    $path                  # Homebrew, then the system dirs
+    "$HOME/bin"            # your own scripts
+    "$HOME/.local/bin"     # uv-installed tools
+    "$HOME/Developer/bin"  # Developer scripts
+    "$HOME/go/bin"         # `go install`
+    "$HOME/.dotnet/tools"  # `dotnet tool install -g`
+)
+if [[ "$OS" == "linux" ]]; then
+    path+=("$HOME/.local/share/JetBrains/Toolbox/scripts")
+else
+    path+=("$HOME/Library/Application Support/JetBrains/Toolbox/scripts")
+fi
+path+=("$PNPM_HOME")       # last: a global npm package named git/ssh/sudo must not shadow the real ones
+
+path=(${(M)path:#/*})      # drop relative entries: they resolve against the cwd
+path=(${^path}(N-/^W))     # drop missing and world-writable dirs: anyone could fill or plant in them
+
+# -------------------------------------------------------------------
+# SECTION: Oh My Zsh
+# -------------------------------------------------------------------
+export ZSH="$HOME/.oh-my-zsh"                # oh-my-zsh install dir
+export ZSH_CUSTOM="$HOME/.oh-my-zsh-custom"  # theme and plugins, outside $ZSH
+ZSH_THEME="powerlevel10k/powerlevel10k"      # prompt theme, loaded from $ZSH_CUSTOM/themes
+SHOW_AWS_PROMPT=false                        # hide the aws plugin's prompt; p10k has its own `aws` segment
+
+# Not enabled: git-auto-fetch runs `git fetch` at every prompt, and a hostile
+# repo's config can make fetch run commands.
+plugins=(
+    aws                   # awscli completion; asp/asr profile and region switching
+    azure                 # az completion; subscription helpers
+    brew                  # brew aliases
+    direnv                # direnv hook
+    docker                # docker completion and aliases
+    docker-compose        # docker-compose completion and aliases
+    dotnet                # dotnet completion and aliases
+    git                   # git aliases and functions
+    git-extras            # completion for git-extras commands
+    gitfast               # faster git completion
+    golang                # go completion and aliases
+    node                  # node-docs: open the Node.js docs for the installed version
+    npm                   # npm completion and aliases
+    terraform             # terraform completion and aliases
+    uv                    # uv completion (kept up to date) and aliases
+    zsh-autosuggestions   # keep last (zsh-syntax-highlighting is sourced at the end of this file)
+)
+
+# -------------------------------------------------------------------
+# SECTION: Completion
+# -------------------------------------------------------------------
+# oh-my-zsh runs compinit when it loads, so everything on $fpath must be set before.
+typeset -U fpath  # keep entries unique
+
+# Homebrew completions
+if [[ -n "$HOMEBREW_PREFIX" && -d "$HOMEBREW_PREFIX/share/zsh/site-functions" ]]; then
+    fpath+=("$HOMEBREW_PREFIX/share/zsh/site-functions")
+fi
+
+# Your own `_name` completion files
+fpath+=("$HOME/.config/zsh/completions")
+
+# Keep the completion dump in the cache dir
+ZSH_COMPDUMP="${XDG_CACHE_HOME:-$HOME/.cache}/zcompdump-$ZSH_VERSION"
+
+# -------------------------------------------------------------------
+# SECTION: Load Oh My Zsh & Powerlevel10k
+# -------------------------------------------------------------------
+# Source only files you own. oh-my-zsh itself is pinned to a commit in the manifests.
+[[ -O "$ZSH/oh-my-zsh.sh" && -s "$ZSH/oh-my-zsh.sh" ]] && source "$ZSH/oh-my-zsh.sh"
+[[ -O ~/.p10k.zsh ]] && source ~/.p10k.zsh
+
+# -------------------------------------------------------------------
+# SECTION: FZF Key Bindings & Completion
+# -------------------------------------------------------------------
+# ~/.fzf.zsh (written by fzf's installer) checks for fzf itself.
+[[ -O ~/.fzf.zsh ]] && source ~/.fzf.zsh
+export FZF_DEFAULT_OPTS="--height 40% --layout=reverse --border"
+
+# -------------------------------------------------------------------
+# SECTION: Zoxide
+# -------------------------------------------------------------------
+command -v zoxide >/dev/null 2>&1 && eval "$(zoxide init --cmd cd zsh)"  # smarter `cd` that learns your directories
+
+# -------------------------------------------------------------------
+# SECTION: Private Functions & Variables
+# -------------------------------------------------------------------
+# Never commit ~/.zshrc.private: it holds secrets and machine-specific values.
+[[ -O ~/.zshrc.private ]] && source ~/.zshrc.private
+
+# -------------------------------------------------------------------
+# SECTION: Aliases
+# -------------------------------------------------------------------
+[[ -O ~/.zshrc.alias ]] && source ~/.zshrc.alias
+
+# -------------------------------------------------------------------
+# SECTION: Syntax Highlighting (Keep Last)
+# -------------------------------------------------------------------
+# Must stay last: it hooks into ZLE and has to load after everything else that does.
+if [[ -O "$ZSH_CUSTOM/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh" ]]; then
+    source "$ZSH_CUSTOM/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh"
+    ZSH_HIGHLIGHT_STYLES[globbing]='fg=214'
+fi

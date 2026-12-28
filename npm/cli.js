@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // npx installer. Run it as `npx 'github:YQuaresma/devkit#semver:*'`: the
 // `#semver:*` suffix makes npm fetch the newest release tag instead of main.
-// It clones the repo and links bin/ and install/ into ~/.devkit. It installs nothing else: run-manifest.sh does that, behind its own gates.
+// It clones the repo and links bin/ and install/ into ~/.devkit, and replaces ~/.zshrc with .zshrc.seed when they differ
+// (the old file is kept as ~/.zshrc.bak-<timestamp>). It installs nothing else: run-manifest.sh does that, behind its own gates.
 "use strict";
 
 const { spawnSync } = require("node:child_process");
@@ -37,11 +38,16 @@ const NPX = "npx 'github:YQuaresma/devkit#semver:*'";
 const USAGE = `Usage: ${NPX} [command]
 
   install           clone the repo at the latest release, link its bin/ and install/
-                    into ~/.devkit (default)
+                    into ~/.devkit, and put .zshrc.seed at ~/.zshrc (default)
   upgrade [vX.Y.Z]  fast-forward the checkout to the latest release (or the given
-                    one) and relink
+                    one), relink, and refresh ~/.zshrc from .zshrc.seed
   check             report whether a newer release exists (exit 1 if so, 2 on failure)
-  uninstall         remove the links (checkout and backups stay)
+  uninstall         remove the links (checkout, ~/.zshrc and backups stay)
+
+~/.zshrc is replaced only when it differs from .zshrc.seed; the old one is first moved
+to ~/.zshrc.bak-<timestamp>. A ~/.zshrc that is a link stays: its content is copied to the backup
+and the seed is written into the file it points to.
+DEVKIT_SKIP_ZSHRC=1 leaves ~/.zshrc alone.
 
 Env: DEVKIT_REPO_DIR (default ~/Developer/Repos/devkit)
 DEVKIT_REPO, DEVKIT_BRANCH (default main, used for the clone).
@@ -136,6 +142,7 @@ function install() {
     console.log(tag ? `Release ${tag}` : "No releases yet; using the tip of the branch");
   }
   link();
+  applyZshrc();
   console.log("\nInstalled. Nothing else was installed: run the installer yourself, it asks before running vendor scripts:");
   console.log("\n  bash ~/.devkit/install/run-manifest.sh --install\n");
   console.log(`Update with: ${NPX} upgrade`);
@@ -173,6 +180,72 @@ function link() {
   for (const name of homeLinks) {
     linkOne(path.join(devkitDir, name), path.join(homeLink, name), backup, `~/.devkit/${name}`);
   }
+}
+
+// Put the checkout's .zshrc.seed at ~/.zshrc, but only when the content differs. A regular file in the way is
+// moved to ~/.zshrc.bak-<timestamp> first, never overwritten; both are mode 600. A link is managed elsewhere
+// (dotfiles repo): its content is copied to the backup, then the seed is written into the link's target and the
+// link stays. DEVKIT_SKIP_ZSHRC=1 skips it.
+function zshrcBackupName(dest) {
+  return `${dest}.bak-${new Date().toISOString().replace(/\D/g, "").slice(0, 14)}`;
+}
+
+// True when a ~/.zshrc.bak-* file already holds exactly this content.
+function hasIdenticalBackup(dest, content) {
+  const prefix = `${path.basename(dest)}.bak-`;
+  for (const name of fs.readdirSync(path.dirname(dest))) {
+    if (!name.startsWith(prefix)) continue;
+    try {
+      if (fs.readFileSync(path.join(path.dirname(dest), name)).equals(content)) return true;
+    } catch {}
+  }
+  return false;
+}
+
+function applyZshrc() {
+  if (env.DEVKIT_SKIP_ZSHRC === "1") return;
+  const seed = path.join(devkitDir, ".zshrc.seed");
+  const dest = path.join(home, ".zshrc");
+  let want;
+  try {
+    want = fs.readFileSync(seed);
+  } catch {
+    return; // a release without a seed
+  }
+  const st = lstat(dest);
+  if (st?.isDirectory()) throw new Error(`${dest} is a folder; move it away first`);
+  if (st?.isSymbolicLink()) {
+    let have = null;
+    try {
+      have = fs.readFileSync(dest); // follows the link
+    } catch {} // dangling: nothing to copy
+    if (have?.equals(want)) return;
+    if (have && !hasIdenticalBackup(dest, have)) {
+      const backup = zshrcBackupName(dest);
+      if (lstat(backup)) throw new Error(`${backup} already exists; move it away first`);
+      fs.writeFileSync(backup, have, { mode: 0o600, flag: "wx" }); // a copy of the content; the link stays
+      fs.chmodSync(backup, 0o600);
+      console.log(`copied ~/.zshrc to ${backup}`);
+    }
+    fs.writeFileSync(dest, want); // follows the link: the target gets the seed, the link stays; its mode is kept
+    console.log(`installed .zshrc.seed through the ~/.zshrc link into ${fs.realpathSync(dest)}`);
+    return;
+  }
+  if (st) {
+    let have = null;
+    try {
+      have = fs.readFileSync(dest);
+    } catch {}
+    if (have?.equals(want)) return;
+    const backup = zshrcBackupName(dest);
+    if (lstat(backup)) throw new Error(`${backup} already exists; move it away first`);
+    fs.renameSync(dest, backup);
+    fs.chmodSync(backup, 0o600); // an old .zshrc may hold secrets
+    console.log(`backed up ~/.zshrc to ${backup}`);
+  }
+  fs.writeFileSync(dest, want, { mode: 0o600, flag: "wx" });
+  fs.chmodSync(dest, 0o600); // the mode above is filtered by the umask; this one is exact
+  console.log("installed ~/.zshrc from .zshrc.seed");
 }
 
 function latestTag() {
@@ -238,6 +311,7 @@ function upgrade() {
   if (upToDate(t)) {
     console.log(describeUpToDate(t, "release"));
     link();
+    applyZshrc();
     return;
   }
   verifyTag(t.tag);
@@ -250,6 +324,7 @@ function upgrade() {
   console.log(`devkit: updated to ${t.tag}`);
   console.log(clean(git(["log", "--oneline", `${t.local}..HEAD`]).out));
   link();
+  applyZshrc();
 }
 
 function uninstall() {
@@ -271,6 +346,7 @@ function uninstall() {
     console.log("removed ~/.devkit");
   } catch {}
   console.log(`Checkout kept in ${devkitDir}; delete it yourself to finish. Backups, if any: ${homeLink}.backup/`);
+  console.log("~/.zshrc and its .bak-* backups were left as they are.");
   console.log("Nothing run-manifest.sh installed was removed: see its --uninstall.");
 }
 

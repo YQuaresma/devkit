@@ -99,11 +99,12 @@ For an unattended sign-in, put a token in a `0600` file and run with `GH_TOKEN_F
 
 Bootstrap puts the devkit repo on the machine at the newest signed release. The manifests and installers live in it, so step 3 can't run before it. Run the npx installer after `initialise.sh`, or on its own on any machine with Node 18 or later and `git`.
 
-It does three things:
+It does four things:
 
 1. **Clones the repo** into `DEVKIT_REPO_DIR`, by default `~/Developer/Repos/devkit`.
 2. **Checks out the newest release tag, after verifying its signature.** The tag is checked against the pinned release key in a throwaway keyring. An unsigned or foreign-signed tag is refused and the fresh clone is deleted. This is why `gnupg` is a minimum requirement.
 3. **Links `bin/` and `install/` into `~/.devkit`.**
+4. **Puts `.zshrc.seed` at `~/.zshrc`, when it differs.** The old `~/.zshrc` is first moved to `~/.zshrc.bak-<timestamp>`, except a link (say, into a dotfiles repo): that stays: its content is copied to `~/.zshrc.bak-<timestamp>` (unless a backup already holds it) and the seed is written into the file the link points to, keeping that file's mode. Regular files get mode 600, so an old file that holds secrets is not left readable. `upgrade` does the same when a release changes the seed. Machine-specific settings belong in `~/.zshrc.private`, which the seed sources and nothing here touches. Set `DEVKIT_SKIP_ZSHRC=1` to leave `~/.zshrc` alone.
 
 #### Variables
 
@@ -112,6 +113,7 @@ Set them in front of the command; all are optional.
 - `DEVKIT_REPO_DIR`: the repo checkout, default `~/Developer/Repos/devkit`.
 - `DEVKIT_REPO`: the URL `install` clones; no other command reads it. Default `https://github.com/YQuaresma/devkit.git`.
 - `DEVKIT_BRANCH`: the branch `install` clones; no other command reads it. Default `main`.
+- `DEVKIT_SKIP_ZSHRC`: `1` makes `install` and `upgrade` leave `~/.zshrc` alone.
 
 Nothing stores the values, so give every later command the same `DEVKIT_REPO_DIR` as `install`, or `export` it once in your shell startup file.
 
@@ -132,7 +134,7 @@ npx 'github:YQuaresma/devkit#semver:*'                  # install
 npx 'github:YQuaresma/devkit#semver:*' upgrade          # fast-forward to the latest release and relink
 npx 'github:YQuaresma/devkit#semver:*' upgrade v1.2.0   # fast-forward to that release
 npx 'github:YQuaresma/devkit#semver:*' check            # exit 0 up to date, 1 newer release, 2 check failed
-npx 'github:YQuaresma/devkit#semver:*' uninstall        # remove the links; checkout and backups stay
+npx 'github:YQuaresma/devkit#semver:*' uninstall        # remove the links; checkout, ~/.zshrc and backups stay
 ```
 
 `#semver:*` makes npm run the CLI from the newest release tag, not from `main`; keep the quotes, or zsh expands the `*`.
