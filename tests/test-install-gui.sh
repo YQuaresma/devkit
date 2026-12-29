@@ -264,7 +264,7 @@ t_help_works_on_an_unsupported_os_but_a_real_run_is_refused() {
 as_debian() {
     [[ -r /etc/os-release ]] && grep -Eq '^(ID|ID_LIKE)=.*(debian|ubuntu)' /etc/os-release \
         || skip "needs a Debian-like /etc/os-release"
-    stub uname 'echo Linux'
+    stub uname 'if [[ "${1:-}" == -m ]]; then [[ "${DEB_ARCH:-amd64}" == arm64 ]] && echo aarch64 || echo x86_64; else echo Linux; fi'
 }
 
 # sha256_of FILE — the sha256 of FILE with whichever tool the host has.
@@ -288,7 +288,6 @@ debian_fixture() {
     deb_sha="$(sha256_of "${TEST_TMP}/ref.deb")"
     mkdir -p "${manifests}"
     for f in "${INSTALL_DIR}"/*.manifest; do cp "${f}" "${manifests}/"; done
-    sed -E "/^(gitkraken|docker-desktop)\\|/ s/(sha256-(amd64|arm64)=)[0-9a-f]{64}/\\1${deb_sha}/" "${INSTALL_DIR}/debian.gui.manifest" > "${manifests}/debian.gui.manifest"
     export CLI_MANIFEST_DIR="${manifests}"
     # a zed (or any tool) in the real ~/.local/bin must not look installed inside the sandbox
     PATH="$(printf '%s' "${PATH}" | tr ':' '\n' | grep -v '/\.local/bin$' | paste -sd: -)"
@@ -304,6 +303,21 @@ debian_fixture() {
     tar -czf "${TEST_TMP}/postman.tgz" -C "${TEST_TMP}/pm" Postman
     echo '{"TBA":[{"downloads":{"linux":{"link":"https://dl.example/toolbox.tar.gz","checksumLink":"https://dl.example/toolbox.sha256"},"linuxARM64":{"link":"https://dl.example/toolbox.tar.gz","checksumLink":"https://dl.example/toolbox.sha256"}}}]}' > "${TEST_TMP}/feed.json"
     printf '%s  toolbox.tar.gz\n' "$(sha256_of "${TEST_TMP}/toolbox.tar.gz")" > "${TEST_TMP}/toolbox.sha256"
+
+    # Pin the manifest rows to the content the stubbed curl serves: the .debs, the tarballs, the vendor installer scripts
+    # (zed's and herdr's) and zed's bundle.
+    printf 'echo zed\n' > "${TEST_TMP}/zed-install.sh"
+    printf 'echo herdr\n' > "${TEST_TMP}/herdr-install.sh"
+    printf 'ZEDBUNDLE\n' > "${TEST_TMP}/zed-bundle"
+    local arch_pins='(sha256-(amd64|arm64)=)[0-9a-f]{64}'
+    sed -E \
+        -e "/^(gitkraken|docker-desktop)\\|/ s/${arch_pins}/\\1${deb_sha}/g" \
+        -e "/^jetbrains-toolbox\\|/ s/${arch_pins}/\\1$(sha256_of "${TEST_TMP}/toolbox.tar.gz")/g" \
+        -e "/^postman\\|/ s/${arch_pins}/\\1$(sha256_of "${TEST_TMP}/postman.tgz")/g" \
+        -e "/^zed\\|/ s/${arch_pins}/\\1$(sha256_of "${TEST_TMP}/zed-bundle")/g" \
+        -e "/^zed\\|/ s/;sha256=[0-9a-f]{64}/;sha256=$(sha256_of "${TEST_TMP}/zed-install.sh")/" \
+        -e "/^herdr-app\\|/ s/;sha256=[0-9a-f]{64}/;sha256=$(sha256_of "${TEST_TMP}/herdr-install.sh")/" \
+        "${INSTALL_DIR}/debian.gui.manifest" > "${manifests}/debian.gui.manifest"
 
     stub dpkg '
 case "$1" in
@@ -368,15 +382,23 @@ case "$url" in
     *linux_signing_key.pub) key google-chrome EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796 > "$out" ;;
     *download.docker.com/linux/*/gpg) key docker 9DC858229FC7DD38854AE2D88D81803C0EBFCD88 > "$out" ;;
     *docker-desktop-*.deb)  if [[ -n "${BAD_DEB:-}" ]]; then echo OTHER > "$out"; else echo DEB > "$out"; fi ;;
+    *zed-linux-*.tar.gz)    cp "$TEST_TMP/zed-bundle" "$out" ;;
+    *herdr.dev/app/install.sh) cp "$TEST_TMP/herdr-install.sh" "$out" ;;
     *releases*)             cat "$TEST_TMP/feed.json" ;;
+    *jetbrains-toolbox-*.tar.gz) cp "$TEST_TMP/toolbox.tar.gz" "$out" ;;
     *toolbox.tar.gz)        cp "$TEST_TMP/toolbox.tar.gz" "$out" ;;
     *toolbox.sha256)        cp "$TEST_TMP/toolbox.sha256" "$out" ;;
     *dl.pstmn.io*)          cp "$TEST_TMP/postman.tgz" "$out" ;;
-    *zed.dev/install.sh)    echo "echo zed" > "$out" ;;
+    *zed.dev/install.sh)    cp "$TEST_TMP/zed-install.sh" "$out" ;;
     *) exit 22 ;;
 esac'
     # zed.dev's installer: unpack to ~/.local, link ~/.local/bin/zed, drop the menu entry.
-    stub sh 'mkdir -p "$HOME/.local/zed.app/bin" "$HOME/.local/bin" "$HOME/.local/share/applications"
+    stub sh 'if grep -q herdr "$1" 2>/dev/null; then
+    mkdir -p "$HOME/.local/bin" "$HOME/.local/share/herdr-app" "$HOME/.local/share/applications" "$HOME/.local/share/icons/hicolor/scalable/apps"
+    printf "#!/bin/sh\necho herdr-app 0.1\n" > "$HOME/.local/bin/herdr-app"; chmod +x "$HOME/.local/bin/herdr-app"
+    : > "$HOME/.local/share/applications/herdr-app.desktop"; : > "$HOME/.local/share/icons/hicolor/scalable/apps/herdr-app.svg"; exit 0
+fi
+mkdir -p "$HOME/.local/zed.app/bin" "$HOME/.local/bin" "$HOME/.local/share/applications"
 printf "#!/bin/sh\necho zed 0.1\n" > "$HOME/.local/zed.app/bin/zed"; chmod +x "$HOME/.local/zed.app/bin/zed"
 ln -sf ../zed.app/bin/zed "$HOME/.local/bin/zed"; : > "$HOME/.local/share/applications/dev.zed.Zed.desktop"; exit 0'
 }
@@ -448,14 +470,16 @@ t_debian_install_is_idempotent_and_reports_what_is_already_there() {
 t_debian_a_failing_app_never_stops_the_others_and_is_listed_with_exit_1() {
     debian_fixture
     export FAIL_PKG=helium-bin FAIL_URL=gitkraken
-    unset CLI_ASSUME_YES      # zed's vendor script refuses to run without a terminal to confirm it
+    unset CLI_ASSUME_YES      # the vendor scripts (herdr-app, zed) refuse to run without a terminal to confirm them
     run gui --install
     assert_status 1
     assert_out_row gitkraken "Failed to install - continuing..."
     assert_out_row helium-browser "Failed to install - continuing..."
+    assert_out_row herdr-app "Failed to install - continuing..."
+    assert_out_row herdr-app "Refusing to run the installer without a terminal"
     assert_out_row zed "Failed to install - continuing..."
     assert_out_row zed "Refusing to run the installer without a terminal"
-    assert_out_has "finished with failures: gitkraken helium-browser zed"
+    assert_out_has "finished with failures: gitkraken helium-browser herdr-app zed"
     assert_out_lacks "installation complete."
     assert_eq $'1password\nclaude\ndocker-desktop\ndocker-engine\nfirefox\nflameshot\nghostty\ngoogle-chrome\nsolaar\nvisual-studio-code\njetbrains-toolbox\npostman' "$(installed_names)"
     assert_missing "${HOME}/.local/zed.app"
@@ -517,7 +541,7 @@ t_debian_upgrade_refreshes_the_index_once_and_upgrades_only_what_is_installed() 
     run gui --upgrade
     assert_status 0
     assert_out_cols 1password "1.0 -> 2.0"
-    assert_out_cols gitkraken "1.0 (latest)"   # the .deb is downloaded again; the stub keeps its version
+    assert_out_cols gitkraken "1.0 (latest, checksum verified)"   # the .deb is downloaded again; the stub keeps its version
     assert_out_cols jetbrains-toolbox "installed (latest)"
     assert_out_cols postman "installed (latest)"
     assert_out_lacks "${HOME}/Applications/Postman"
@@ -527,8 +551,10 @@ t_debian_upgrade_refreshes_the_index_once_and_upgrades_only_what_is_installed() 
     assert_eq 1 "$(sudo_calls | grep -c '^apt-get update$')" "one index refresh per run"
     sudo_calls | grep -qx 'apt-get install -y -qq --only-upgrade 1password' || fail "no in-place upgrade: $(sudo_calls)"
     [[ "$(sudo_calls | grep -c -- '--only-upgrade')" -eq 1 ]] || fail "only installed apt packages may be upgraded: $(sudo_calls)"
-    [[ "$(calls curl)" == *gitkraken-amd64.deb* && "$(calls curl)" == *dl.pstmn.io* && "$(calls curl)" == *releases* && "$(calls curl)" == *zed.dev/install.sh* ]] \
+    [[ "$(calls curl)" == *gitkraken-amd64.deb* && "$(calls curl)" == *zed.dev/install.sh* && "$(calls curl)" == *zed-linux-* ]] \
         || fail "downloaded apps were not fetched again: $(calls curl)"
+    # a tarball row is pinned to a release: nothing newer is looked up or downloaded while it is already that release
+    [[ "$(calls curl)" != *dl.pstmn.io* && "$(calls curl)" != *jetbrains-toolbox-* ]] || fail "a pinned tarball was fetched again: $(calls curl)"
     assert_eq 1 "$(calls sh | wc -l | tr -d ' ')" "zed.dev's installer runs again"
 }
 
@@ -643,7 +669,8 @@ t_debian_dry_run_reports_everything_and_changes_nothing() {
     run gui --upgrade --dry-run
     assert_out_has "Would run: sudo apt-get install -y -qq --only-upgrade helium-bin"
     assert_out_has "Would run: sudo apt-get install -y -qq --only-upgrade docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin"
-    assert_out_has "Would run: curl --proto =https --proto-redir =https --tlsv1.2 -fsSL -o <deb> https://desktop.docker.com/linux/main/amd64/docker-desktop-amd64.deb"
+    assert_out_has "Would run: curl --proto =https --proto-redir =https --tlsv1.2 -fsSL -o <deb> https://desktop.docker.com/linux/main/amd64/"
+    assert_out_has "/docker-desktop-amd64.deb"
 }
 
 t_debian_install_dry_run_from_scratch_lists_every_app_as_would_install() {
@@ -724,7 +751,7 @@ t_debian_arm64_gets_the_arm_builds_and_gitkraken_is_refused() {
     assert_out_row gitkraken "Only installed here for amd64 (this machine: arm64)"
     assert_out_has "finished with failures: gitkraken"
     assert_file_is "${CLI_APT_SOURCES_DIR}/1password.sources" "$(printf 'Types: deb\nURIs: https://downloads.1password.com/linux/debian/arm64\nSuites: stable\nComponents: main\nArchitectures: arm64\nSigned-By: %s' "${CLI_APT_KEYRINGS_DIR}/1password-archive-keyring.gpg")"
-    [[ "$(calls curl)" == *"/download/latest/linux_arm64"* ]] || fail "wrong Postman build: $(calls curl)"
+    [[ "$(calls curl)" == *"https://dl.pstmn.io/download/version/"*"/linux_arm64"* ]] || fail "wrong Postman build: $(calls curl)"
     assert_exists "${HOME}/Applications/jetbrains-toolbox/bin/jetbrains-toolbox"
 }
 
@@ -801,7 +828,7 @@ t_debian_docker_desktop_installs_the_deb_after_the_repo_enables_its_user_unit_an
     [[ -e "${DPKG_STATE}/docker-desktop" ]] || fail "docker-desktop not installed"
     [[ ! -e "${DPKG_STATE}/docker-ce" ]] || fail "the engine is a separate row"
     assert_exists "${CLI_APT_SOURCES_DIR}/docker.sources"
-    [[ "$(calls curl)" == *"--proto =https --proto-redir =https --tlsv1.2"*"https://desktop.docker.com/linux/main/amd64/docker-desktop-amd64.deb"* ]] \
+    [[ "$(calls curl)" == *"--proto =https --proto-redir =https --tlsv1.2"*"https://desktop.docker.com/linux/main/amd64/"*"/docker-desktop-amd64.deb"* ]] \
         || fail "wrong download: $(calls curl)"
     local update install
     update="$(step_of '^apt-get update$')"
