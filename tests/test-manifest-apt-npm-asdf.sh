@@ -267,7 +267,7 @@ case "$1" in
     tee) cat > "${@: -1}" ;;
     install) if [[ "$2" == -m && "$4" == -d ]]; then mkdir -p "$5"; else
         echo "$4" >> "$TEST_TMP/installed-src"
-        { stat -f %Lp "$(dirname "$4")" 2>/dev/null || stat -c %a "$(dirname "$4")"; } >> "$TEST_TMP/installed-dirmode"
+        { stat -c %a "$(dirname "$4")" 2>/dev/null || stat -f %Lp "$(dirname "$4")"; } >> "$TEST_TMP/installed-dirmode"
         cp "$4" "$5"; fi ;;
 esac
 exit 0'
