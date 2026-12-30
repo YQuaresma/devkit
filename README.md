@@ -41,13 +41,13 @@ A row is `name|channel|spec`: the tool's name, the channel that installs it, and
 
 | Channel | Installs | Trust |
 |---|---|---|
-| `brew` | Homebrew formulae and casks (macOS) | Homebrew's checksums; a third-party tap is pinned by commit |
+| `brew` | Homebrew formulae and casks (macOS) | Homebrew's checksums; a third-party tap can be pinned by commit |
 | `apt` | apt packages (Debian), from the distro or a vendor repo, or a vendor `.deb` | apt signatures; a vendor key pinned by fingerprint; a `.deb` pinned by sha256 |
 | `github-release` | a binary from a GitHub release asset | pinned tag and sha256 per architecture |
 | `download-zip` | a zip from a GitHub release, unpacked (fonts) | pinned tag and sha256; symlink entries refused |
 | `app-tarball` | a vendor app tarball (JetBrains Toolbox, Postman) | pinned version and sha256 |
 | `vendor-script` | a vendor's installer script (Zed, Herdr) | pinned sha256, and a confirm before it runs |
-| `git-clone` | a git repository (oh-my-zsh, its theme and plugins) | pinned commit |
+| `git-clone` | a git repository (oh-my-zsh, its theme and plugins) | pinned commit on Debian; follows upstream on macOS |
 | `asdf` | a runtime through an asdf plugin (Node.js, Go, Terraform, .NET SDK, pnpm) | plugin pinned by commit |
 | `uv` | uv-managed Python | uv's own checks |
 | `npm` | a global npm package (Debian) | pinned version |
@@ -233,30 +233,30 @@ bash ~/.devkit/install/run-manifest.sh --install --dry-run                      
 | git-filter-repo | Homebrew formula | apt package |
 | gitleaks | Homebrew formula | GitHub release, pinned sha256 |
 | gnupg | Homebrew formula | apt package |
-| Go | asdf plugin, pinned commit | asdf plugin, pinned commit |
+| Go | asdf plugin | asdf plugin, pinned commit |
 | gojq | Homebrew formula | apt package |
 | Google Cloud CLI | Homebrew cask | apt package |
 | jq | Homebrew formula | apt package |
 | nano | Homebrew formula | apt package |
 | Nerd Font Inconsolata | Homebrew cask | GitHub release zip, pinned sha256 |
-| .NET SDK | asdf plugin, pinned commit | asdf plugin, pinned commit |
-| Node.js | asdf plugin, pinned commit | asdf plugin, pinned commit |
-| Oh My Zsh | git clone, pinned commit | git clone, pinned commit |
-| omp | GitHub release, pinned sha256 | GitHub release, pinned sha256 |
-| pnpm | asdf plugin, pinned commit | asdf plugin, pinned commit |
-| Powerlevel10k | git clone, pinned commit | git clone, pinned commit |
+| .NET SDK | asdf plugin | asdf plugin, pinned commit |
+| Node.js | asdf plugin | asdf plugin, pinned commit |
+| Oh My Zsh | git clone | git clone, pinned commit |
+| omp | Homebrew formula from `can1357/tap` | GitHub release, pinned sha256 |
+| pnpm | asdf plugin | asdf plugin, pinned commit |
+| Powerlevel10k | git clone | git clone, pinned commit |
 | Python | uv-managed Python | uv-managed Python |
 | rsync | Homebrew formula | apt package |
 | software-properties-common | — | apt package |
-| Terraform | asdf plugin, pinned commit | asdf plugin, pinned commit |
+| Terraform | asdf plugin | asdf plugin, pinned commit |
 | unzip | Homebrew formula | apt package |
 | uv | Homebrew formula | GitHub release, pinned sha256 |
 | yq | Homebrew formula | GitHub release, pinned sha256 |
 | zip | Homebrew formula | apt package |
 | zoxide | Homebrew formula | apt package |
 | zsh | ships with macOS, only verified | apt package |
-| zsh-autosuggestions | git clone, pinned commit | git clone, pinned commit |
-| zsh-syntax-highlighting | git clone, pinned commit | git clone, pinned commit |
+| zsh-autosuggestions | git clone | git clone, pinned commit |
+| zsh-syntax-highlighting | git clone | git clone, pinned commit |
 
 ## GUI Apps installation (Optional)
 
@@ -332,9 +332,9 @@ It **fails closed**: with no terminal to answer on, nothing is applied.
 
 **Third-party downloads are pinned, and `--bump` moves the pins.** What comes from outside the distro and Homebrew
 (GitHub release binaries and zips, vendor installer scripts and their payloads, app tarballs, git clones, asdf
-plugins, npm packages, third-party Homebrew taps, downloaded `.deb`s) carries its version, hash or commit in the
-manifest row; `--install` and `--upgrade` install exactly that and refuse on a mismatch. The packages of apt and of
-Homebrew's own taps are not pinned: Debian stable lags macOS (parity is by tool, not by version). To take newer
+plugins, npm packages, downloaded `.deb`s) carries its version, hash or commit in the
+manifest row; `--install` and `--upgrade` install exactly that and refuse on a mismatch. The packages of apt and
+Homebrew (third-party taps included) are not pinned: Debian stable lags macOS (parity is by tool, not by version). To take newer
 upstream releases, run `~/.devkit/install/run-manifest.sh --bump` (and `--gui --bump`): it looks up the newest
 versions, rewrites the pins in the checkout's manifests and prints the diff, so each upgrade is a manifest change
 you review and commit. [`install/channels/README.md`](install/channels/README.md#pins-and---bump) lists every pin.

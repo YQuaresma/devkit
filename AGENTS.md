@@ -43,8 +43,8 @@ Each of these was a deliberate fix. Do not regress them.
 
 - **Gates fail closed.** `vendor-script` rows prompt with `confirm`, which declines without a tty; only `CLI_ASSUME_YES=1` (exactly `1`) overrides it, and it never skips the sha256 check. Never make a gate default-yes.
 - **Downloads are https only** (`_dl_https`), and a vendor apt key is trusted only when `key_pin_matches` agrees.
-- **Third-party downloads are pinned and refused on a mismatch.** A row of `github-release`, `download-zip`, `vendor-script`, `app-tarball`, `git-clone`, `asdf`, `npm`, a third-party `brew` tap or an `apt` `deb=` carries its tag, sha256, commit or version; install and upgrade fetch exactly that, and no confirm or `*_ASSUME_YES` accepts a different hash. A new such channel gets the same pins and a `_<channel>_bump` hook (`--bump`, see `install/channels/README.md`); a channel never reads "latest" when installing. A `vendor-script` `remove=` path is `~/dir/file` only (no `//`, `.` segment or `$HOME`).
-- **Deliberately absent**, do not add: pins for what apt and Homebrew's own taps install, or a lock file (those follow their package manager).
+- **Third-party downloads are pinned and refused on a mismatch.** A row of `github-release`, `download-zip`, `vendor-script`, `app-tarball`, `git-clone`, `asdf`, `npm` or an `apt` `deb=` carries its tag, sha256, commit or version; install and upgrade fetch exactly that, and no confirm or `*_ASSUME_YES` accepts a different hash. A new such channel gets the same pins and a `_<channel>_bump` hook (`--bump`, see `install/channels/README.md`); a channel never reads "latest" when installing, except `git-clone` and `asdf` rows without `ref=` (the macOS manifest, by choice); a third-party `brew` tap is pinned only when its row has `tap-ref=`. A `vendor-script` `remove=` path is `~/dir/file` only (no `//`, `.` segment or `$HOME`).
+- **Deliberately absent**, do not add: pins for what apt and Homebrew install (third-party taps included), or a lock file (those follow their package manager).
 
 ## Portability
 

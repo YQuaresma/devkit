@@ -21,14 +21,6 @@ cask_pkgs() { sed -n 's/^[^#|]*|brew|--cask \([^;]*\).*/\1/p' "${INSTALL_DIR}/ma
 mac_apps() { sed -e '/^#/d' -e '/^$/d' -e 's/|.*//' "${INSTALL_DIR}/macos.gui.manifest"; }
 debian_apps() { sed -e '/^#/d' -e '/^$/d' -e 's/|.*//' "${INSTALL_DIR}/debian.gui.manifest"; }
 
-# stub_pinned_tap — the third-party tap row (orca) checks its tap out at tap-ref= first: `brew --repo` (answered by
-# the brew stubs below) names a tap dir, and git reports that dir already at the manifest's pin.
-stub_pinned_tap() {
-    local ref
-    ref="$(sed -n 's/.*;tap-ref=\([0-9a-f]\{40\}\).*/\1/p' "${INSTALL_DIR}/macos.gui.manifest")"
-    stub git 'case "$*" in *"rev-parse HEAD") echo '"${ref}"' ;; *) exit 0 ;; esac'
-}
-
 # Debian GUI apps in run order: the apt rows by name, then the other channels by channel name (app-tarball:
 # jetbrains-toolbox, postman; jetbrains-plugin: atom-material-icons-rider, atom-material-icons-webstorm; vendor-script: herdr-app, zed).
 DEBIAN_ORDER=$'1password\nclaude\ndocker-desktop\ndocker-engine\nfirefox\nflameshot\nghostty\ngitkraken\ngoogle-chrome\nhelium-browser\nsolaar\nvisual-studio-code\njetbrains-toolbox\npostman\natom-material-icons-rider\natom-material-icons-webstorm\nherdr-app\nzed'
@@ -39,8 +31,7 @@ DEBIAN_INSTALLED="$(printf '%s\n' "${DEBIAN_ORDER}" | grep -vx -e atom-material-
 
 t_macos_install_adopts_only_the_missing_casks() {
     stub uname 'echo Darwin'
-    stub_pinned_tap
-    stub brew '[[ "$1" == --repo ]] && { echo /tap; exit 0; }; [[ "$1 $2" == "list --cask" ]] && printf "firefox\nzed\n"; exit 0'
+    stub brew '[[ "$1 $2" == "list --cask" ]] && printf "firefox\nzed\n"; exit 0'
     run gui --install
     assert_status 0
     assert_out_cols firefox "Already installed" "firefox"
@@ -55,9 +46,7 @@ t_macos_install_adopts_only_the_missing_casks() {
 
 t_macos_install_matches_whole_names_survives_one_failure_and_reports_it() {
     stub uname 'echo Darwin'
-    stub_pinned_tap
     stub brew '
-[[ "$1" == --repo ]] && { echo /tap; exit 0; }
 [[ "$1 $2" == "list --cask" ]] && { printf "visual-studio-code-insiders\n"; exit 0; }
 [[ "${@: -1}" == rectangle ]] && exit 1
 exit 0'

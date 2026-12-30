@@ -511,10 +511,10 @@ t_clone_install_removes_the_clone_when_the_pinned_commit_cannot_be_fetched() {
     assert_missing "${HOME}/.oh-my-zsh-custom/plugins/x"
 }
 
-t_clone_refuses_a_spec_without_a_full_commit_sha_before_touching_git() {
+t_clone_refuses_a_ref_that_is_not_a_full_commit_sha_before_touching_git() {
     driver git-clone; git_stub
     local spec
-    for spec in "${OMZ_URL};dest=~/x" "${OMZ_URL};dest=~/x;ref=master" "${OMZ_URL};dest=~/x;ref=${REF_FAKE:0:12}" \
+    for spec in "${OMZ_URL};dest=~/x;ref=master" "${OMZ_URL};dest=~/x;ref=${REF_FAKE:0:12}" \
                 "${OMZ_URL};dest=~/x;ref=${REF_FAKE}0" "${OMZ_URL};dest=~/x;ref=--upload-pack=x"; do
         ch channel_install x "${spec}"
         assert_status 1
@@ -614,14 +614,26 @@ t_clone_upgrade_moves_a_clean_work_tree_to_the_pinned_commit_only_and_skips_a_di
     assert_eq "${REF_2}" "$("${REAL_GIT}" -C "${d}" rev-parse HEAD)" "dirty tree untouched"
 }
 
+t_clone_without_ref_installs_and_upgrades_to_the_tip_of_the_default_branch() {
+    driver git-clone; git_real; make_origin
+    local d="${HOME}/.oh-my-zsh" spec="${OMZ_URL};dest=~/.oh-my-zsh"
+    ch channel_install omz "${spec}"
+    assert_status 0
+    assert_eq "${REF_2}" "$("${REAL_GIT}" -C "${d}" rev-parse HEAD)"
+    echo 3 >"${TEST_TMP}/origin/v"; "${REAL_GIT}" -C "${TEST_TMP}/origin" commit -q -am three
+    ch channel_upgrade omz "${spec}"
+    assert_status 0
+    assert_file_is "${d}/v" "3"
+}
+
 t_clone_bump_pins_the_tip_of_the_default_branch() {
     driver git-clone; git_real; make_origin
     ch _git_clone_bump "${OMZ_URL};dest=~/.oh-my-zsh;ref=${REF_1}"
     assert_status 0
     assert_eq "${OMZ_URL};dest=~/.oh-my-zsh;ref=${REF_2}" "${OUT}"
     ch _git_clone_bump "${OMZ_URL};dest=~/.oh-my-zsh"
-    assert_eq "${OMZ_URL};dest=~/.oh-my-zsh;ref=${REF_2}" "${OUT}"
-    ch _git_clone_bump "https://localhost.invalid/x/y;dest=~/z"
+    assert_eq "${OMZ_URL};dest=~/.oh-my-zsh" "${OUT}" "an unpinned row stays unpinned"
+    ch _git_clone_bump "https://localhost.invalid/x/y;dest=~/z;ref=${REF_1}"
     assert_status 1
 }
 
