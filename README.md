@@ -47,10 +47,10 @@ A row is `name|channel|spec`: the tool's name, the channel that installs it, and
 | `download-zip` | a zip from a GitHub release, unpacked (fonts) | pinned tag and sha256; symlink entries refused |
 | `app-tarball` | a vendor app tarball (JetBrains Toolbox, Postman) | pinned version and sha256 |
 | `vendor-script` | a vendor's installer script (Zed, Herdr) | pinned sha256, and a confirm before it runs |
-| `git-clone` | a git repository (oh-my-zsh, its theme and plugins) | pinned commit on Debian; follows upstream on macOS |
-| `asdf` | a runtime through an asdf plugin (Node.js, Go, Terraform, .NET SDK, pnpm) | plugin pinned by commit |
+| `git-clone` | a git repository (oh-my-zsh, its theme and plugins) | follows upstream |
+| `asdf` | a runtime through an asdf plugin (Node.js, Go, Terraform, .NET SDK, pnpm) | follows upstream |
 | `uv` | uv-managed Python | uv's own checks |
-| `npm` | a global npm package (Debian) | pinned version |
+| `npm` | a global npm package (Debian) | the newest release |
 | `jetbrains-plugin` | an IDE plugin, through the IDE's own `installPlugins` | the JetBrains Marketplace |
 | `login-shell` | Zsh as your login shell | the shell is looked up only in system folders |
 | `system` | nothing: tools that ship with the OS are only verified | none |
@@ -218,11 +218,11 @@ bash ~/.devkit/install/run-manifest.sh --install --dry-run                      
 | asdf | Homebrew formula | GitHub release, pinned sha256 |
 | AWS CLI | Homebrew formula | apt package |
 | Azure CLI | Homebrew cask | apt package |
-| Azurite | Homebrew formula | npm package, pinned version |
+| Azurite | Homebrew formula | npm package |
 | bat | Homebrew formula | apt package |
 | build-essential | — | apt package |
 | ca-certificates | — | apt package |
-| Claude Code | Homebrew cask | npm package, pinned version |
+| Claude Code | Homebrew cask | npm package |
 | curl | ships with macOS, only verified | apt package |
 | Default shell | sets Zsh as the login shell | sets Zsh as the login shell |
 | direnv | Homebrew formula | apt package |
@@ -233,30 +233,30 @@ bash ~/.devkit/install/run-manifest.sh --install --dry-run                      
 | git-filter-repo | Homebrew formula | apt package |
 | gitleaks | Homebrew formula | GitHub release, pinned sha256 |
 | gnupg | Homebrew formula | apt package |
-| Go | asdf plugin | asdf plugin, pinned commit |
+| Go | asdf plugin | asdf plugin |
 | gojq | Homebrew formula | apt package |
 | Google Cloud CLI | Homebrew cask | apt package |
 | jq | Homebrew formula | apt package |
 | nano | Homebrew formula | apt package |
 | Nerd Font Inconsolata | Homebrew cask | GitHub release zip, pinned sha256 |
-| .NET SDK | asdf plugin | asdf plugin, pinned commit |
-| Node.js | asdf plugin | asdf plugin, pinned commit |
-| Oh My Zsh | git clone | git clone, pinned commit |
+| .NET SDK | asdf plugin | asdf plugin |
+| Node.js | asdf plugin | asdf plugin |
+| Oh My Zsh | git clone | git clone |
 | omp | Homebrew formula from `can1357/tap` | GitHub release, pinned sha256 |
-| pnpm | asdf plugin | asdf plugin, pinned commit |
-| Powerlevel10k | git clone | git clone, pinned commit |
+| pnpm | asdf plugin | asdf plugin |
+| Powerlevel10k | git clone | git clone |
 | Python | uv-managed Python | uv-managed Python |
 | rsync | Homebrew formula | apt package |
 | software-properties-common | — | apt package |
-| Terraform | asdf plugin | asdf plugin, pinned commit |
+| Terraform | asdf plugin | asdf plugin |
 | unzip | Homebrew formula | apt package |
 | uv | Homebrew formula | GitHub release, pinned sha256 |
 | yq | Homebrew formula | GitHub release, pinned sha256 |
 | zip | Homebrew formula | apt package |
 | zoxide | Homebrew formula | apt package |
 | zsh | ships with macOS, only verified | apt package |
-| zsh-autosuggestions | git clone | git clone, pinned commit |
-| zsh-syntax-highlighting | git clone | git clone, pinned commit |
+| zsh-autosuggestions | git clone | git clone |
+| zsh-syntax-highlighting | git clone | git clone |
 
 ## GUI Apps installation (Optional)
 

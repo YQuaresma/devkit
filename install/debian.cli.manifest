@@ -2,20 +2,21 @@
 #   name|channel|spec
 # Format and channel contract: install/channels/README.md. Rows are sorted by name;
 # run-manifest.sh decides the run order by channel. Keep the tool set identical to the other OS manifest.
-# Third-party downloads (github-release, download-zip, vendor-script, git-clone, asdf, npm) carry their pins
-# (tag, sha256, ref, version) in the row; `run-manifest.sh --bump` rewrites them to the newest upstream and prints the diff.
+# Third-party downloads (github-release, download-zip, vendor-script, asdf) carry their pins
+# (tag, sha256) in the row; `run-manifest.sh --bump` rewrites them to the newest upstream and prints the diff.
+# git-clone, asdf and npm rows carry no ref= or version here: they follow upstream.
 asdf|github-release|asdf-vm/asdf;tag=v0.20.3;amd64=asdf-{tag}-linux-amd64.tar.gz;arm64=asdf-{tag}-linux-arm64.tar.gz;extract=asdf;sha256-amd64=25b1521a800d1f6b4428666e17bea39e6f6775823b0713695a884b0589ccab13;sha256-arm64=afb98cf77bdf44742f8b59690b01e60c41111d58176e67eb683c9ed87dcd95ca
 awscli|apt|awscli;locate=aws
 azure-cli|apt|azure-cli;locate=az
-azurite|npm|azurite@3.38.0
+azurite|npm|azurite
 bat|apt|bat;bin=batcat
 build-essential|apt|build-essential
 ca-certificates|apt|ca-certificates
-claude-code|npm|@anthropic-ai/claude-code@2.1.358;locate=claude
+claude-code|npm|@anthropic-ai/claude-code;locate=claude
 curl|apt|curl;bootstrap
 default-shell|login-shell|zsh
 direnv|apt|direnv
-dotnet-core|asdf|dotnet-core;repo=https://github.com/emersonsoares/asdf-dotnet-core.git;ref=4583e4b87b48d39e37ed0acbf54481297d6b4992
+dotnet-core|asdf|dotnet-core;repo=https://github.com/emersonsoares/asdf-dotnet-core.git
 eza|apt|eza
 fzf|apt|fzf
 gh|apt|gh;bootstrap
@@ -24,25 +25,25 @@ git-filter-repo|apt|git-filter-repo
 gitleaks|github-release|gitleaks/gitleaks;tag=v8.30.1;amd64=gitleaks_{version}_linux_x64.tar.gz;arm64=gitleaks_{version}_linux_arm64.tar.gz;extract=gitleaks;sha256-amd64=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb;sha256-arm64=e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080
 gnupg|apt|gnupg;bootstrap;locate=gpg
 gojq|apt|gojq
-golang|asdf|golang;repo=https://github.com/asdf-community/asdf-golang.git;ref=a75b761963d8e6eda1a185c73476da8a75b8d300
+golang|asdf|golang;repo=https://github.com/asdf-community/asdf-golang.git
 google-cloud-cli|apt|google-cloud-cli;repo=google;locate=gcloud
 jq|apt|jq
 nano|apt|nano
 nerd-font-inconsolata|download-zip|ryanoasis/nerd-fonts;tag=v3.5.1;asset=Inconsolata.zip;sha256=de7bf85382dad8c239696b7ccddd3e69c5a79b77c6d18c6abe9d6676d28a8764;dest=~/.local/share/fonts
-nodejs|asdf|nodejs;repo=https://github.com/asdf-vm/asdf-nodejs.git;ref=779c8dc84b3bdab38c2c80622d315c2c3267f74b
-oh-my-zsh|git-clone|https://github.com/ohmyzsh/ohmyzsh;dest=~/.oh-my-zsh;ref=85eb471f60886ff4344dc7ede65b247640ccb287
+nodejs|asdf|nodejs;repo=https://github.com/asdf-vm/asdf-nodejs.git
+oh-my-zsh|git-clone|https://github.com/ohmyzsh/ohmyzsh;dest=~/.oh-my-zsh
 omp|github-release|can1357/oh-my-pi;tag=v19.8.14;amd64=omp-linux-x64;arm64=omp-linux-arm64;sha256-amd64=91383cac9bee60ff5c4c8434a4121766828c4b1e2639c5ef4e0a85637c6a725a;sha256-arm64=443d295404a20375635343310c8d74aa1edb95f807e10b70ff26416da48a2432
-pnpm|asdf|pnpm;repo=https://github.com/jonathanmorley/asdf-pnpm.git;ref=34bb74c0b9bb66f5d14f8ae7ad38777c81bb3da5
-powerlevel10k|git-clone|https://github.com/romkatv/powerlevel10k;dest=~/.oh-my-zsh-custom/themes/powerlevel10k;ref=00919c410b0b831044202028b0d77caa1a3a2f5a
+pnpm|asdf|pnpm;repo=https://github.com/jonathanmorley/asdf-pnpm.git
+powerlevel10k|git-clone|https://github.com/romkatv/powerlevel10k;dest=~/.oh-my-zsh-custom/themes/powerlevel10k
 python|uv|python
 rsync|apt|rsync
 software-properties-common|apt|software-properties-common
-terraform|asdf|terraform;repo=https://github.com/asdf-community/asdf-hashicorp.git;ref=d2557f97752761eecb50f63cd31b64c236d23089
+terraform|asdf|terraform;repo=https://github.com/asdf-community/asdf-hashicorp.git
 unzip|apt|unzip
 uv|github-release|astral-sh/uv;tag=0.14.0;amd64=uv-x86_64-unknown-linux-gnu.tar.gz;arm64=uv-aarch64-unknown-linux-gnu.tar.gz;sha256-amd64=5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9;sha256-arm64=8c02faed8eca1fba99194a9ee56c4795ff78d894bb28559cc2898257d7a88fef;extract={asset}/uv
 yq|github-release|mikefarah/yq;tag=v4.55.1;amd64=yq_linux_amd64;arm64=yq_linux_arm64;sha256-amd64=6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9;sha256-arm64=69d0349df0e6b6bcedc7261d4672c09169505fbbbce277e4a20dcec8ee7580e9
 zip|apt|zip
 zoxide|apt|zoxide
 zsh|apt|zsh;bootstrap
-zsh-autosuggestions|git-clone|https://github.com/zsh-users/zsh-autosuggestions;dest=~/.oh-my-zsh-custom/plugins/zsh-autosuggestions;ref=85919cd1ffa7d2d5412f6d3fe437ebdbeeec4fc5
-zsh-syntax-highlighting|git-clone|https://github.com/zsh-users/zsh-syntax-highlighting;dest=~/.oh-my-zsh-custom/plugins/zsh-syntax-highlighting;ref=018091c7374aaa1ff5dd352e9c180fbe3dcdab28
+zsh-autosuggestions|git-clone|https://github.com/zsh-users/zsh-autosuggestions;dest=~/.oh-my-zsh-custom/plugins/zsh-autosuggestions
+zsh-syntax-highlighting|git-clone|https://github.com/zsh-users/zsh-syntax-highlighting;dest=~/.oh-my-zsh-custom/plugins/zsh-syntax-highlighting

@@ -1209,14 +1209,12 @@ t_npm_install_update_uninstall_use_global_commands_with_the_local_prefix_on_linu
     assert_eq "$(printf 'prefix=%s\n' "${HOME}/.local" "${HOME}/.local" "${HOME}/.local" "${HOME}/.local")" "$(cat "${TEST_TMP}/npm-env")"
 }
 
-t_npm_installs_exactly_the_pinned_version_and_refuses_an_unpinned_spec() {
+t_npm_installs_the_pinned_version_or_else_the_newest() {
     npm_fixture
-    run channel_install azurite "azurite"
-    assert_status 1
-    assert_out_has "azurite has no pinned version"
-    run channel_upgrade azurite "azurite;locate=az"
-    assert_status 1
-    assert_not_called npm
+    run channel_install azurite "azurite;locate=az"
+    assert_status 0
+    assert_eq "install -g azurite" "$(calls npm)"
+    : >"${TEST_TMP}/calls-npm"
     run channel_install azurite "azurite@3.38.0;locate=az"
     assert_status 0
     assert_eq "install -g azurite@3.38.0" "$(calls npm)"
@@ -1237,6 +1235,18 @@ t_npm_upgrade_does_nothing_on_the_pinned_version_and_moves_any_other_version_to_
     assert_eq $'ls -g --depth=0 --json\ninstall -g azurite@3.38.0' "$(calls npm)"
 }
 
+t_npm_unpinned_upgrade_installs_only_a_newer_release() {
+    npm_fixture
+    stub npm 'case "$*" in "view azurite version") echo 3.99.0 ;; "ls -g --depth=0 --json") printf "{\n \"dependencies\": {\n  \"azurite\": {\n   \"version\": \"%s\"\n  }\n }\n}\n" "$INSTALLED" ;; esac; exit 0'
+    INSTALLED=3.99.0 run channel_upgrade azurite "azurite"
+    assert_status 0
+    assert_eq $'view azurite version\nls -g --depth=0 --json' "$(calls npm)"
+    : >"${TEST_TMP}/calls-npm"
+    INSTALLED=3.38.0 run channel_upgrade azurite "azurite"
+    assert_status 0
+    assert_eq "install -g azurite@3.99.0" "$(calls npm | tail -1)"
+}
+
 t_npm_bump_pins_the_newest_registry_version_and_keeps_the_other_options() {
     npm_fixture
     stub npm 'case "$1" in view) echo 9.9.9 ;; esac'
@@ -1245,7 +1255,7 @@ t_npm_bump_pins_the_newest_registry_version_and_keeps_the_other_options() {
     assert_eq "azurite@9.9.9;locate=az" "${OUT}"
     assert_eq "view azurite version" "$(calls npm)"
     run _npm_bump "@anthropic-ai/claude-code"
-    assert_eq "@anthropic-ai/claude-code@9.9.9" "${OUT}"
+    assert_eq "@anthropic-ai/claude-code" "${OUT}" "an unpinned row stays unpinned"
     stub npm 'echo "not a version"'
     run _npm_bump "azurite@3.38.0"
     assert_status 1
