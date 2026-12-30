@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # npm channel for run-manifest.sh, sourced in a subshell by cli_dispatch (never executed).
 # spec: an explicit npm package name, optionally pinned, e.g. "azurite" or "azurite@3.38.0".
-# With @<version>, --install and --upgrade install exactly it and `run-manifest.sh --bump` moves it to the registry's
+# With @<version>, --install and --upgrade install exactly it and `run-manifest.sh --cli --bump` moves it to the registry's
 # newest (_npm_bump). Without it they follow the newest release on the registry.
 # On Linux the global prefix is fixed to ~/.local, so globals survive asdf node version bumps.
 
@@ -45,7 +45,7 @@ _npm_prepare() {
     if command -v npm &>/dev/null || [[ "${MANAGE_DRY_RUN:-0}" -eq 1 ]]; then
         return 0
     fi
-    error "npm was not found. Install nodejs through asdf first (run-manifest.sh --only nodejs) and make sure ${shims} exists."
+    error "npm was not found. Install nodejs through asdf first (run-manifest.sh --cli --only nodejs) and make sure ${shims} exists."
     return 1
 }
 

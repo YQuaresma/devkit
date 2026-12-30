@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Installs, upgrades, checks or removes the CLI tier: every row of the OS manifest (macos.cli.manifest / debian.cli.manifest), one
 # channel per OS (macOS: Homebrew and friends; Debian: apt, npm and per-tool installers). With --gui it acts on the GUI
-# apps instead: every row of macos.gui.manifest (Homebrew casks) / debian.gui.manifest (vendor apt repos, a downloaded
+# apps: every row of macos.gui.manifest (Homebrew casks) / debian.gui.manifest (vendor apt repos, a downloaded
 # .deb, tarballs and installers).
-# Usage: run-manifest.sh <--install | --uninstall | --upgrade | --list | --check | --bump | -h> [--gui] [--only NAME]... [--dry-run]
+# Usage: run-manifest.sh <--install | --uninstall | --upgrade | --list | --check | --bump | -h> <--cli | --gui> [--only NAME]... [--dry-run]
 #                        [--skip-pkg-manager] [--refresh-keys]
 #   --install     install each row that is missing (rows marked bootstrap are only verified)
 #   --uninstall   remove each row that is installed (bootstrap rows are never removed)
 #   --upgrade     upgrade each row that is installed (bootstrap rows too)
-#   --gui         act on the GUI apps of this OS instead of the CLI tools
+#   --cli         act on the CLI tools of this OS
+#   --gui         act on the GUI apps of this OS
 #   --skip-pkg-manager  with --upgrade: skip the brew/apt rows (a system package upgrade already covers them)
 #   --refresh-keys  Debian, with --install: fetch, verify and rewrite every vendor apt key and repo file again, even
 #                 for rows that are already installed (after a vendor rotated its signing key)
@@ -647,13 +648,14 @@ cli_bump() {
 }
 
 usage() {
-    printf "Usage: %s <--install | --uninstall | --upgrade | --list | --check | --bump | -h> [--gui] [--only NAME]... [--dry-run] [--skip-pkg-manager] [--refresh-keys]\n" "$(basename "$0")"
+    printf "Usage: %s <--install | --uninstall | --upgrade | --list | --check | --bump | -h> <--cli | --gui> [--only NAME]... [--dry-run] [--skip-pkg-manager] [--refresh-keys]\n" "$(basename "$0")"
     printf "  --install     Install every missing tool (bootstrap tools are only verified)\n"
     printf "  --uninstall   Remove the installed tools (bootstrap tools stay)\n"
     printf "  --upgrade     Upgrade the installed tools\n"
     printf "  --skip-pkg-manager  With --upgrade: leave the brew/apt rows to the system package upgrade\n"
     printf "  --refresh-keys  Debian, with --install: re-verify and rewrite every vendor apt key and repo file, even for installed apps\n"
-    printf "  --gui         Act on the GUI apps (macos.gui.manifest / debian.gui.manifest) instead of the CLI tools\n"
+    printf "  --cli         Act on the CLI tools (macos.cli.manifest / debian.cli.manifest)\n"
+    printf "  --gui         Act on the GUI apps (macos.gui.manifest / debian.gui.manifest)\n"
     printf "  --bump        Move every pinned row of both OSes' manifests to the newest upstream release and print the diff; installs nothing\n"
     printf "  --list        Print the tool names for this OS, one per line, in install order\n"
     printf "  --check       Print each tool's installed version; exit 1 if any is missing\n"
@@ -664,13 +666,18 @@ usage() {
 }
 
 main() {
-    local pm name _r _c _s arg gui=""
+    local pm name _r _c _s arg gui="" cli=""
     for arg in "$@"; do
         case "${arg}" in
             -h|--help) usage ;;   # needs no OS state
             --gui) gui=gui ;;
+            --cli) cli=cli ;;
         esac
     done
+    if [[ "${cli}${gui}" != cli && "${cli}${gui}" != gui ]]; then
+        warning "Give exactly one of --cli or --gui"
+        usage 1
+    fi
     pm="$(detect_pkg_manager)" || exit 1
     CLI_PM="${pm}"
     if [[ -n "${gui}" ]]; then
@@ -684,7 +691,7 @@ main() {
     done <<<"${CLI_ROWS}"
     # shellcheck disable=SC2034  # read by manage_parse_args in library.sh
     MANAGE_EXTRA_MODES="check bump"
-    manage_parse_args "--skip-pkg-manager --gui --refresh-keys" "$@"
+    manage_parse_args "--skip-pkg-manager --cli --gui --refresh-keys" "$@"
     if manage_flag_given --skip-pkg-manager && [[ "${MANAGE_MODE}" != upgrade ]]; then usage 1; fi
     if manage_flag_given --refresh-keys; then
         if [[ "${MANAGE_MODE}" != install || "${pm}" != apt ]]; then usage 1; fi

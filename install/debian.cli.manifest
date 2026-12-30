@@ -3,7 +3,7 @@
 # Format and channel contract: install/channels/README.md. Rows are sorted by name;
 # run-manifest.sh decides the run order by channel. Keep the tool set identical to the other OS manifest.
 # Third-party downloads (github-release, download-zip, vendor-script, asdf) carry their pins
-# (tag, sha256) in the row; `run-manifest.sh --bump` rewrites them to the newest upstream and prints the diff.
+# (tag, sha256) in the row; `run-manifest.sh --cli --bump` rewrites them to the newest upstream and prints the diff.
 # git-clone, asdf and npm rows carry no ref= or version here: they follow upstream.
 asdf|github-release|asdf-vm/asdf;tag=v0.20.3;amd64=asdf-{tag}-linux-amd64.tar.gz;arm64=asdf-{tag}-linux-arm64.tar.gz;extract=asdf;sha256-amd64=25b1521a800d1f6b4428666e17bea39e6f6775823b0713695a884b0589ccab13;sha256-arm64=afb98cf77bdf44742f8b59690b01e60c41111d58176e67eb683c9ed87dcd95ca
 awscli|apt|awscli;locate=aws

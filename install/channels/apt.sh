@@ -11,7 +11,7 @@
 #                                            "{arch}" in the url stands for the machine's dpkg architecture
 #   "<deb row>;sha256-<arch>=<hex>"   REQUIRED with deb=: the sha256 of the pinned .deb for that dpkg architecture
 #                                    (amd64, arm64). A missing hash or a mismatch refuses the install, never a prompt.
-#   "<deb row>;latest=<https url>"   where `run-manifest.sh --bump` finds the newest build: a url that redirects to the
+#   "<deb row>;latest=<https url>"   where `run-manifest.sh --gui --bump` finds the newest build: a url that redirects to the
 #                                    versioned .deb, or a release-notes page listing versioned .deb urls (_apt_deb_bump)
 #   "docker-ce docker-cli;repo=docker;group=docker"   add the user to the group after the install, remove it on uninstall
 #   "docker-desktop;deb=<url>;user-service=docker-desktop"   systemctl --user enable it after the install, disable on uninstall
@@ -171,7 +171,7 @@ _apt_sha() {
 }
 
 # _apt_verify_deb NAME FILE — fail unless FILE has the sha256 the row pins for this machine's architecture. A row
-# without a hash for it, or a mismatch (usually a newer vendor build: bump the pin with `run-manifest.sh --bump` and
+# without a hash for it, or a mismatch (usually a newer vendor build: bump the pin with `run-manifest.sh --gui --bump` and
 # review the manifest diff), is refused outright: apt does not check signatures on a local .deb whose maintainer
 # scripts run as root, so there is no override and no prompt.
 _apt_verify_deb() {
@@ -263,7 +263,7 @@ _apt_deb_sum() {
 }
 
 # _apt_deb_bump SPEC — print SPEC with deb= and every sha256-<arch>= moved to the newest upstream build (found
-# through latest=); exit 0, or nonzero when the row has no latest= or the lookup fails. run-manifest.sh --bump writes
+# through latest=); exit 0, or nonzero when the row has no latest= or the lookup fails. run-manifest.sh --gui --bump writes
 # the result back to the manifest, so every upgrade is a reviewable diff.
 _apt_deb_bump() {
     local spec="$1" new_url arch part sum out="" sep="" url_a

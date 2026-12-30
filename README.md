@@ -4,7 +4,7 @@ Installer for a developer machine (macOS and Debian): the package manifests and 
 
 > [!WARNING]
 > **These are one person's tools, not an installer you should run blind.**
-> `run-manifest.sh --install` uses `sudo` and is not additive-only. It will:
+> `run-manifest.sh --cli --install` uses `sudo` and is not additive-only. It will:
 >
 > - install the CLI tier from the OS manifest
 > - change your **default login shell** to Zsh
@@ -144,7 +144,7 @@ npx 'github:YQuaresma/devkit#semver:*' uninstall        # remove the links; chec
 - Reuses a `DEVKIT_REPO_DIR` that is already a git checkout; any other existing folder stops the install.
 - Puts a fresh clone on the newest release tag (`vMAJOR.MINOR.PATCH`; prereleases and other tag names are not releases), or the tip of `main` while there is none. The tag must be signed by the release key (fingerprint `EE31823D2AEF2A36B2C8921BF8917E2CD78733A5`, public key in `npm/release-key.asc`, shipped in the package): `git verify-tag` runs against a throwaway keyring holding only that key, the signature's primary-key fingerprint must equal the pinned one, and otherwise the install stops and removes the fresh clone. `gpg` is required; nothing needs to be in your own keyring.
 - Makes `~/.devkit` a real folder and links only the checkout's `bin/` and `install/` into it. Other files in that folder stay; an earlier whole-folder link to the checkout is replaced; a link elsewhere stops the install.
-- Prints the next step, `bash ~/.devkit/install/run-manifest.sh --install`, and does not run it: that script has its own [gates](#update-gates).
+- Prints the next step, `bash ~/.devkit/install/run-manifest.sh --cli --install`, and does not run it: that script has its own [gates](#update-gates).
 
 `upgrade`:
 
@@ -157,15 +157,15 @@ npx 'github:YQuaresma/devkit#semver:*' uninstall        # remove the links; chec
 `run-manifest.sh` reads the manifest of your OS and installs what is listed, one channel script per install mechanism (Homebrew, apt, npm, GitHub releases, …):
 
 ```bash
-bash ~/.devkit/install/run-manifest.sh --install                  # install the CLI tools
+bash ~/.devkit/install/run-manifest.sh --cli --install                  # install the CLI tools
 bash ~/.devkit/install/run-manifest.sh --gui --install            # install the GUI apps
-bash ~/.devkit/install/run-manifest.sh --install --only NAME      # install one row
-bash ~/.devkit/install/run-manifest.sh --install --dry-run        # show what would happen, change nothing
-bash ~/.devkit/install/run-manifest.sh --check                    # print each tool's installed version; exit 1 if any is missing
-bash ~/.devkit/install/run-manifest.sh --list                     # print the tool names for this OS, in install order
-bash ~/.devkit/install/run-manifest.sh --upgrade                  # upgrade the installed tools
-bash ~/.devkit/install/run-manifest.sh --uninstall                # remove the installed tools
-bash ~/.devkit/install/run-manifest.sh --bump                     # move the pinned versions in the manifests; installs nothing
+bash ~/.devkit/install/run-manifest.sh --cli --install --only NAME      # install one row
+bash ~/.devkit/install/run-manifest.sh --cli --install --dry-run        # show what would happen, change nothing
+bash ~/.devkit/install/run-manifest.sh --cli --check                    # print each tool's installed version; exit 1 if any is missing
+bash ~/.devkit/install/run-manifest.sh --cli --list                     # print the tool names for this OS, in install order
+bash ~/.devkit/install/run-manifest.sh --cli --upgrade                  # upgrade the installed tools
+bash ~/.devkit/install/run-manifest.sh --cli --uninstall                # remove the installed tools
+bash ~/.devkit/install/run-manifest.sh --cli --bump                     # move the pinned versions in the manifests; installs nothing
 ```
 
 `--install`:
@@ -196,7 +196,7 @@ bash ~/.devkit/install/run-manifest.sh --bump                     # move the pin
 
 Options that apply to the modes above:
 
-- `--gui` acts on the GUI apps (`install/macos.gui.manifest` or `install/debian.gui.manifest`) instead of the CLI tools.
+- Every run needs exactly one of `--cli` (the CLI tools) or `--gui` (the GUI apps: `install/macos.gui.manifest` or `install/debian.gui.manifest`).
 - `--only NAME` limits the action to that row; repeat it for several.
 - `--dry-run` reports what the action would do and changes nothing.
 
@@ -204,13 +204,13 @@ Every download is pinned and verified, and the steps that run vendor code ask fi
 
 ## CLI apps installation (Default)
 
-The CLI tier is what `--install` installs without `--gui`:
+The CLI tier is what `--cli --install` installs:
 
 ```bash
-bash ~/.devkit/install/run-manifest.sh --install                                  # every CLI tool
-bash ~/.devkit/install/run-manifest.sh --install --only gitleaks                  # just gitleaks
-bash ~/.devkit/install/run-manifest.sh --install --only gitleaks --only yq        # just gitleaks and yq
-bash ~/.devkit/install/run-manifest.sh --install --dry-run                        # show what would happen, change nothing
+bash ~/.devkit/install/run-manifest.sh --cli --install                                  # every CLI tool
+bash ~/.devkit/install/run-manifest.sh --cli --install --only gitleaks                  # just gitleaks
+bash ~/.devkit/install/run-manifest.sh --cli --install --only gitleaks --only yq        # just gitleaks and yq
+bash ~/.devkit/install/run-manifest.sh --cli --install --dry-run                        # show what would happen, change nothing
 ```
 
 | Tool | macOS (`macos.cli.manifest`) | Debian (`debian.cli.manifest`) |
@@ -315,7 +315,7 @@ Every install is reversed by the same command with `--uninstall`:
 
 | Command | Removes |
 |---------|---------|
-| `run-manifest.sh --uninstall [--only NAME]` | Every CLI manifest row except the bootstrap tools (`git`, `curl`, `zsh`, `gnupg`, `gh`); a vendor-script row without `remove=` prints its own uninstall step instead |
+| `run-manifest.sh --cli --uninstall [--only NAME]` | Every CLI manifest row except the bootstrap tools (`git`, `curl`, `zsh`, `gnupg`, `gh`); a vendor-script row without `remove=` prints its own uninstall step instead |
 | `run-manifest.sh --gui --uninstall [--only NAME]` | The GUI apps of this OS: Homebrew casks (macOS), or on Debian the package plus its apt repo, keyring and pin (config is never purged), downloaded `.deb`s, tarball installs and the files the Zed and Herdr installers leave under `~/.local` (herdr-core stays: the app manages it); on both, the JetBrains plugins |
 | `asdf uninstall <name> <version>` | One runtime version (Node, Go, Terraform, pnpm, .NET SDK) |
 
@@ -335,7 +335,7 @@ It **fails closed**: with no terminal to answer on, nothing is applied.
 plugins, npm packages, downloaded `.deb`s) carries its version, hash or commit in the
 manifest row; `--install` and `--upgrade` install exactly that and refuse on a mismatch. The packages of apt and
 Homebrew (third-party taps included) are not pinned: Debian stable lags macOS (parity is by tool, not by version). To take newer
-upstream releases, run `~/.devkit/install/run-manifest.sh --bump` (and `--gui --bump`): it looks up the newest
+upstream releases, run `~/.devkit/install/run-manifest.sh --cli --bump` (and `--gui --bump` for the apps): it looks up the newest
 versions, rewrites the pins in the checkout's manifests and prints the diff, so each upgrade is a manifest change
 you review and commit. [`install/channels/README.md`](install/channels/README.md#pins-and---bump) lists every pin.
 

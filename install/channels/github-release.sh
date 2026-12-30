@@ -3,7 +3,7 @@
 # spec: "<owner/repo>;tag=<tag>;amd64=<asset>;arm64=<asset>;sha256-amd64=<hex>;sha256-arm64=<hex>[;extract=<member>]".
 # "{tag}" in an asset name is the release tag, "{version}" the tag without a leading "v" (gitleaks_{version}_linux_x64.tar.gz
 # for tag v8.30.1). The release is pinned: --install and --upgrade fetch exactly <tag> and refuse a file whose sha256 is
-# not the pinned one (there is no override); `run-manifest.sh --bump` moves the pins (_github_release_bump). In
+# not the pinned one (there is no override); `run-manifest.sh --cli --bump` moves the pins (_github_release_bump). In
 # extract=, "{asset}" is the asset name without its .tar.gz/.tgz (a tarball that keeps everything in one directory).
 # The binary lands in ~/.local/bin/<NAME>; no sudo.
 

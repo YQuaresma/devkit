@@ -3,7 +3,7 @@
 # spec: an asdf plugin name, e.g. "nodejs", followed by ";repo=<https url>;ref=<commit sha>". repo= is the plugin's git
 # source (without it asdf looks the name up in its registry). With ref= (a full commit sha) the plugin is added, then
 # `asdf plugin update <name> <ref>` checks that commit out, the channel fails unless the plugin's HEAD is it, and
-# `run-manifest.sh --bump` moves ref= to the tip of repo=. Without ref= the plugin follows its default branch. 
+# `run-manifest.sh --cli --bump` moves ref= to the tip of repo=. Without ref= the plugin follows its default branch. 
 # Installs the latest version of the runtime, or exactly version=<x.y.z> when set, and makes it the user's global one.
 # --bump never moves version=. asdf itself is its own manifest row and is never touched here.
 

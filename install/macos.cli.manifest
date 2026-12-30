@@ -3,7 +3,7 @@
 # Format and channel contract: install/channels/README.md. Rows are sorted by name;
 # run-manifest.sh decides the run order by channel. Keep the tool set identical to the other OS manifest.
 # Third-party downloads (github-release, download-zip, vendor-script, npm) carry their pins
-# (tag, sha256, version) in the row; `run-manifest.sh --bump` rewrites them to the newest upstream and prints the diff.
+# (tag, sha256, version) in the row; `run-manifest.sh --cli --bump` rewrites them to the newest upstream and prints the diff.
 # git-clone and asdf rows carry no ref= here: they follow the upstream default branch.
 asdf|brew|asdf
 awscli|brew|awscli;locate=aws

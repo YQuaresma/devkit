@@ -7,7 +7,7 @@
 # commit (detached, `brew tap` then fetch and checkout) and run brew with HOMEBREW_NO_AUTO_UPDATE=1, because a
 # `brew update` moves every tap back to its default branch. The pin holds for what this channel installs; a later
 # `brew update` (a system update's brew stage) unpins the tap until the channel's next install or upgrade, so a plain
-# `brew upgrade` outside this channel would use the tap's HEAD. `run-manifest.sh --bump` moves tap-ref= to the tip
+# `brew upgrade` outside this channel would use the tap's HEAD. `run-manifest.sh --cli --bump` moves tap-ref= to the tip
 # of the tap repository (_brew_bump). Without tap-ref= the package follows Homebrew. Homebrew's own taps (core, cask)
 # cannot be pinned this way; tap-ref= on such a package is refused.
 

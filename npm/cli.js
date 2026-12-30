@@ -144,7 +144,7 @@ function install() {
   link();
   applyZshrc();
   console.log("\nInstalled. Nothing else was installed: run the installer yourself, it asks before running vendor scripts:");
-  console.log("\n  bash ~/.devkit/install/run-manifest.sh --install\n");
+  console.log("\n  bash ~/.devkit/install/run-manifest.sh --cli --install\n");
   console.log(`Update with: ${NPX} upgrade`);
 }
 

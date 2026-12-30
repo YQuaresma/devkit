@@ -10,7 +10,7 @@
 #   value of this machine's dpkg architecture (the value may be empty: JetBrains names the amd64 tarball without a
 #   suffix). The download is verified against the sha256-<arch>= pin before anything is unpacked, and a mismatch is
 #   refused (there is no override). Nothing "latest" is fetched: a newer release arrives only after
-#   `run-manifest.sh --bump` rewrote release= and the checksums in the manifest (_app_tarball_bump).
+#   `run-manifest.sh --gui --bump` rewrote release= and the checksums in the manifest (_app_tarball_bump).
 #     "https://dl.pstmn.io/download/version/{release}/{arch};title=Postman;dir=Postman;bin=Postman;release=12.42.3;
 #      amd64=linux64;arm64=linux_arm64;sha256-amd64=...;sha256-arm64=...;icon=..."
 #   --bump needs release-feed=<https url> (a JSON document) and release-key=<jq path> (the newest release in it, e.g.

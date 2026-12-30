@@ -76,7 +76,7 @@ t_install_clones_the_latest_release_and_links_bin_and_install() {
     assert_symlink "${HOME}/.devkit/install" "${CHECKOUT}/install"
     assert_eq $'bin\ninstall' "$(ls "${HOME}/.devkit")" "only bin and install are linked"
     [[ ! -e "${HOME}/bin" ]] || fail "nothing is linked into ~/bin"
-    assert_out_has "run-manifest.sh --install"
+    assert_out_has "run-manifest.sh --cli --install"
 }
 
 t_install_twice_changes_nothing_the_second_time() {
