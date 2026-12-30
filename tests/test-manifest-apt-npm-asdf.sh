@@ -32,7 +32,7 @@ use_channel() {
 }
 
 # mutating NAME — the calls to stub NAME that are not read-only queries (asdf).
-mutating() { calls "$1" | grep -Ev '^(--version|plugin list|list|current)' || true; }
+mutating() { calls "$1" | grep -Ev '^(--version|plugin list|list|current|latest)' || true; }
 
 # dpkg_stub [VERSION] — a dpkg that reports every package installed (at VERSION, default 1.2.3-4) and answers
 # --print-architecture with $DEB_ARCH (default amd64).
@@ -1209,14 +1209,12 @@ t_npm_install_update_uninstall_use_global_commands_with_the_local_prefix_on_linu
     assert_eq "$(printf 'prefix=%s\n' "${HOME}/.local" "${HOME}/.local" "${HOME}/.local" "${HOME}/.local")" "$(cat "${TEST_TMP}/npm-env")"
 }
 
-t_npm_installs_exactly_the_pinned_version_and_refuses_an_unpinned_spec() {
+t_npm_installs_the_pinned_version_or_else_the_newest() {
     npm_fixture
-    run channel_install azurite "azurite"
-    assert_status 1
-    assert_out_has "azurite has no pinned version"
-    run channel_upgrade azurite "azurite;locate=az"
-    assert_status 1
-    assert_not_called npm
+    run channel_install azurite "azurite;locate=az"
+    assert_status 0
+    assert_eq "install -g azurite" "$(calls npm)"
+    : >"${TEST_TMP}/calls-npm"
     run channel_install azurite "azurite@3.38.0;locate=az"
     assert_status 0
     assert_eq "install -g azurite@3.38.0" "$(calls npm)"
@@ -1237,6 +1235,18 @@ t_npm_upgrade_does_nothing_on_the_pinned_version_and_moves_any_other_version_to_
     assert_eq $'ls -g --depth=0 --json\ninstall -g azurite@3.38.0' "$(calls npm)"
 }
 
+t_npm_unpinned_upgrade_installs_only_a_newer_release() {
+    npm_fixture
+    stub npm 'case "$*" in "view azurite version") echo 3.99.0 ;; "ls -g --depth=0 --json") printf "{\n \"dependencies\": {\n  \"azurite\": {\n   \"version\": \"%s\"\n  }\n }\n}\n" "$INSTALLED" ;; esac; exit 0'
+    INSTALLED=3.99.0 run channel_upgrade azurite "azurite"
+    assert_status 0
+    assert_eq $'view azurite version\nls -g --depth=0 --json' "$(calls npm)"
+    : >"${TEST_TMP}/calls-npm"
+    INSTALLED=3.38.0 run channel_upgrade azurite "azurite"
+    assert_status 0
+    assert_eq "install -g azurite@3.99.0" "$(calls npm | tail -1)"
+}
+
 t_npm_bump_pins_the_newest_registry_version_and_keeps_the_other_options() {
     npm_fixture
     stub npm 'case "$1" in view) echo 9.9.9 ;; esac'
@@ -1245,7 +1255,7 @@ t_npm_bump_pins_the_newest_registry_version_and_keeps_the_other_options() {
     assert_eq "azurite@9.9.9;locate=az" "${OUT}"
     assert_eq "view azurite version" "$(calls npm)"
     run _npm_bump "@anthropic-ai/claude-code"
-    assert_eq "@anthropic-ai/claude-code@9.9.9" "${OUT}"
+    assert_eq "@anthropic-ai/claude-code" "${OUT}" "an unpinned row stays unpinned"
     stub npm 'echo "not a version"'
     run _npm_bump "azurite@3.38.0"
     assert_status 1
@@ -1417,13 +1427,14 @@ plugin_repo() {
 }
 
 # asdf_fixture [VERSION-LINE] — a stub asdf with a nodejs plugin and two versions installed. `plugin update NAME REF`
-# really checks REF out in the plugin repo, as asdf does. NODEJS_SPEC pins the plugin to the tip of its repo.
+# really checks REF out in the plugin repo, as asdf does. The newest nodejs version is 26.13.0, not yet installed. NODEJS_SPEC pins the plugin to the tip of its repo.
 asdf_fixture() {
     use_channel asdf
     plugin_repo nodejs
     NODEJS_SPEC="nodejs;ref=${PLUGIN_NEW}"
     echo "${1:-asdf version 0.20.2 (revision unknown)}" > "${TEST_TMP}/asdf.version"
     echo nodejs > "${TEST_TMP}/asdf.plugins"
+    echo 26.13.0 > "${TEST_TMP}/asdf.latest"
     printf '  24.19.0\n *26.12.1\n' > "${TEST_TMP}/asdf.list"
     printf 'Name Version Source Installed\nnodejs 26.12.1 /h/.tool-versions true\n' > "${TEST_TMP}/asdf.current"
     stub asdf '
@@ -1432,6 +1443,7 @@ case "$1" in
     plugin)
         [[ "$2" == list ]] && cat "$TEST_TMP/asdf.plugins"
         if [[ "$2" == update && -n "${4:-}" && -z "${ASDF_NO_CHECKOUT:-}" ]]; then git -C "$HOME/.asdf/plugins/$3" checkout -q --detach "$4" || exit 1; fi ;;
+    latest) cat "$TEST_TMP/asdf.latest" ;;
     list) cat "$TEST_TMP/asdf.list" ;;
     current) cat "$TEST_TMP/asdf.current" ;;
 esac
@@ -1443,7 +1455,7 @@ t_asdf_install_adds_the_plugin_installs_latest_and_sets_it_globally() {
     : > "${TEST_TMP}/asdf.plugins"
     run channel_install nodejs "${NODEJS_SPEC}"
     assert_status 0
-    assert_eq "$(printf 'plugin add nodejs\nplugin update nodejs %s\ninstall nodejs latest\nset -u nodejs latest' "${PLUGIN_NEW}")" "$(mutating asdf)"
+    assert_eq "$(printf 'plugin add nodejs\nplugin update nodejs %s\ninstall nodejs 26.13.0\nset -u nodejs 26.13.0' "${PLUGIN_NEW}")" "$(mutating asdf)"
 }
 
 t_asdf_install_skips_the_plugin_add_when_the_plugin_exists() {
@@ -1451,25 +1463,25 @@ t_asdf_install_skips_the_plugin_add_when_the_plugin_exists() {
     printf 'golang\nnodejs\n' > "${TEST_TMP}/asdf.plugins"
     run channel_install nodejs "${NODEJS_SPEC}"
     assert_status 0
-    assert_eq "$(printf 'plugin update nodejs %s\ninstall nodejs latest\nset -u nodejs latest' "${PLUGIN_NEW}")" "$(mutating asdf)"
+    assert_eq "$(printf 'plugin update nodejs %s\ninstall nodejs 26.13.0\nset -u nodejs 26.13.0' "${PLUGIN_NEW}")" "$(mutating asdf)"
 }
 
 t_asdf_before_the_go_rewrite_uses_asdf_global() {
     asdf_fixture "v0.14.1-9a1d4a5"
     run channel_install nodejs "${NODEJS_SPEC}"
     assert_status 0
-    assert_eq "$(printf 'plugin update nodejs %s\ninstall nodejs latest\nglobal nodejs latest' "${PLUGIN_NEW}")" "$(mutating asdf)"
+    assert_eq "$(printf 'plugin update nodejs %s\ninstall nodejs 26.13.0\nglobal nodejs 26.13.0' "${PLUGIN_NEW}")" "$(mutating asdf)"
     rm -f "${TEST_TMP}/calls-asdf"
     asdf_fixture "v0.16.0"
     run channel_upgrade nodejs "${NODEJS_SPEC}"
-    assert_eq "$(printf 'plugin update nodejs %s\ninstall nodejs latest\nset -u nodejs latest' "${PLUGIN_NEW}")" "$(mutating asdf)"
+    assert_eq "$(printf 'plugin update nodejs %s\ninstall nodejs 26.13.0\nset -u nodejs 26.13.0' "${PLUGIN_NEW}")" "$(mutating asdf)"
 }
 
 t_asdf_upgrade_installs_latest_and_sets_it() {
     asdf_fixture
     run channel_upgrade nodejs "${NODEJS_SPEC}"
     assert_status 0
-    assert_eq "$(printf 'plugin update nodejs %s\ninstall nodejs latest\nset -u nodejs latest' "${PLUGIN_NEW}")" "$(mutating asdf)"
+    assert_eq "$(printf 'plugin update nodejs %s\ninstall nodejs 26.13.0\nset -u nodejs 26.13.0' "${PLUGIN_NEW}")" "$(mutating asdf)"
 }
 
 t_asdf_repo_option_is_passed_to_plugin_add_only_for_a_missing_plugin() {
@@ -1479,11 +1491,11 @@ t_asdf_repo_option_is_passed_to_plugin_add_only_for_a_missing_plugin() {
     local spec="terraform;repo=https://github.com/asdf-community/asdf-hashicorp.git;ref=${PLUGIN_NEW}"
     run channel_install terraform "${spec}"
     assert_status 0
-    assert_eq "$(printf 'plugin add terraform https://github.com/asdf-community/asdf-hashicorp.git\nplugin update terraform %s\ninstall terraform latest\nset -u terraform latest' "${PLUGIN_NEW}")" "$(mutating asdf)"
+    assert_eq "$(printf 'plugin add terraform https://github.com/asdf-community/asdf-hashicorp.git\nplugin update terraform %s\ninstall terraform 26.13.0\nset -u terraform 26.13.0' "${PLUGIN_NEW}")" "$(mutating asdf)"
     rm -f "${TEST_TMP}/calls-asdf"
     printf 'terraform\n' > "${TEST_TMP}/asdf.plugins"
     run channel_upgrade terraform "${spec}"
-    assert_eq "$(printf 'plugin update terraform %s\ninstall terraform latest\nset -u terraform latest' "${PLUGIN_NEW}")" "$(mutating asdf)"
+    assert_eq "$(printf 'plugin update terraform %s\ninstall terraform 26.13.0\nset -u terraform 26.13.0' "${PLUGIN_NEW}")" "$(mutating asdf)"
 }
 
 t_asdf_plugin_ends_at_the_pinned_commit_not_its_tip() {
@@ -1498,10 +1510,10 @@ t_asdf_plugin_ends_at_the_pinned_commit_not_its_tip() {
     assert_eq "${PLUGIN_NEW}" "$(git -C "${d}" rev-parse HEAD)" "moved to the new pin"
 }
 
-t_asdf_refuses_a_spec_without_a_full_commit_sha_before_running_asdf() {
+t_asdf_refuses_a_ref_that_is_not_a_full_commit_sha_before_running_asdf() {
     asdf_fixture
     local bad
-    for bad in "nodejs" "nodejs;repo=https://github.com/asdf-vm/asdf-nodejs.git" "nodejs;ref=master" "nodejs;ref=${PLUGIN_NEW:0:12}" "nodejs;ref=${PLUGIN_NEW}0" "nodejs;ref=--force"; do
+    for bad in "nodejs;ref=master" "nodejs;ref=${PLUGIN_NEW:0:12}" "nodejs;ref=${PLUGIN_NEW}0" "nodejs;ref=--force"; do
         run channel_install nodejs "${bad}"
         assert_status 1
         assert_out_has "ref=<40-hex commit sha>"
@@ -1516,10 +1528,47 @@ t_asdf_fails_before_installing_when_the_plugin_is_not_at_the_pinned_commit_after
     ASDF_NO_CHECKOUT=1 run channel_install nodejs "nodejs;ref=${PLUGIN_OLD}"
     assert_status 1
     assert_out_has "not the pinned ${PLUGIN_OLD}"
-    [[ "$(calls asdf)" != *"install nodejs latest"* ]] || fail "a runtime was installed from an unpinned plugin"
+    [[ "$(calls asdf)" != *"install nodejs"* ]] || fail "a runtime was installed from an unpinned plugin"
     run channel_install nodejs "nodejs;ref=$(printf '5%.0s' {1..40})"
     assert_status 1
-    [[ "$(calls asdf)" != *"install nodejs latest"* ]] || fail "a runtime was installed from an unpinned plugin"
+    [[ "$(calls asdf)" != *"install nodejs"* ]] || fail "a runtime was installed from an unpinned plugin"
+}
+
+t_asdf_without_ref_updates_the_plugin_to_its_default_branch_and_bump_adds_no_pin() {
+    asdf_fixture
+    run channel_upgrade nodejs "nodejs"
+    assert_status 0
+    calls asdf | grep -qx "plugin update nodejs" || fail "expected an unpinned plugin update: $(calls asdf)"
+    run _asdf_bump "nodejs;repo=https://github.com/asdf-vm/asdf-nodejs.git"
+    assert_eq "nodejs;repo=https://github.com/asdf-vm/asdf-nodejs.git" "${OUT}"
+}
+
+t_asdf_version_installs_and_sets_exactly_that_version() {
+    asdf_fixture
+    run channel_upgrade nodejs "nodejs;version=22.1.0"
+    assert_status 0
+    calls asdf | grep -qx "install nodejs 22.1.0" || fail "$(calls asdf)"
+    calls asdf | grep -qx "set -u nodejs 22.1.0" || fail "$(calls asdf)"
+    run channel_install nodejs "nodejs;version=latest"
+    assert_status 1
+}
+
+t_asdf_an_installed_latest_is_looked_up_once_and_not_installed_again() {
+    asdf_fixture
+    echo 26.12.1 > "${TEST_TMP}/asdf.latest"
+    run channel_upgrade nodejs "nodejs"
+    assert_status 0
+    assert_eq $'plugin update nodejs\nset -u nodejs 26.12.1' "$(mutating asdf)"
+    assert_eq 1 "$(calls asdf | grep -c '^latest')"
+}
+
+t_asdf_a_failed_latest_lookup_fails_the_row_before_installing() {
+    asdf_fixture
+    : > "${TEST_TMP}/asdf.latest"
+    run channel_upgrade nodejs "nodejs"
+    assert_status 1
+    assert_out_has "cannot find the latest version of nodejs"
+    assert_eq "plugin update nodejs" "$(mutating asdf)"
 }
 
 t_asdf_bump_pins_the_tip_of_the_plugin_repo_and_needs_a_repo() {
@@ -1614,6 +1663,7 @@ t_asdf_a_failing_command_makes_the_channel_fail() {
 case "$1" in
     --version) echo "asdf version 0.20.2" ;;
     plugin) [[ "$2" == list ]] && echo nodejs ;;
+    latest) echo 26.13.0 ;;
     install) exit 1 ;;
 esac
 exit 0'
@@ -1677,6 +1727,19 @@ t_uv_installed_means_a_managed_interpreter_exists_and_check_prints_the_newest_ve
     ! channel_installed python "python" || fail "none listed: not installed"
     run channel_check python "python"
     assert_status 1
+}
+
+t_uv_version_installs_and_pins_exactly_that_python_and_refuses_a_partial_one() {
+    uv_fixture "${UV_LISTING}"
+    run channel_upgrade python "python;version=3.12.8"
+    assert_status 0
+    assert_eq $'python install 3.12.8\npython pin --global 3.12.8' "$(uv_mutating)"
+    run channel_check python "python;version=3.12.8"
+    assert_eq "3.12.8" "${OUT}"
+    rm -f "${TEST_TMP}/calls-uv"
+    run channel_install python "python;version=3.12"
+    assert_status 1
+    assert_eq "" "$(uv_mutating)"
 }
 
 t_uv_uninstall_removes_every_managed_interpreter() {

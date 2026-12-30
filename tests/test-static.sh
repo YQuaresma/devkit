@@ -139,20 +139,18 @@ t_the_readme_cli_table_lists_exactly_the_tools_of_both_cli_manifests() {
     assert_eq "${deb}" "${readme_deb}" "README Debian column vs debian.cli.manifest (diff: $(diff <(echo "${deb}") <(echo "${readme_deb}") | tr '\n' ' '))"
 }
 
-# The asdf and nodejs pins of initialise.sh (it runs before the repo exists, so it cannot read the manifests) must be the
-# manifests' pins, or the bootstrap would install a different asdf or Node plugin than run-manifest.sh keeps.
+# The asdf pin and Node plugin repo of initialise.sh (it runs before the repo exists, so it cannot read the manifests)
+# must be the Debian manifest's, or the bootstrap would install from somewhere else than run-manifest.sh does.
 t_initialise_pins_the_same_asdf_and_nodejs_plugin_as_the_manifests() {
-    local init="${REPO_ROOT}/install/initialise.sh" row want got
+    local init="${REPO_ROOT}/install/initialise.sh" row want
     row="$(grep '^asdf|github-release|' "${REPO_ROOT}/install/debian.cli.manifest")"
     for want in "tag=$(sed -n 's/^ASDF_TAG="\(.*\)"/\1/p' "${init}")" \
                 "sha256-amd64=$(sed -n 's/^ASDF_SHA256_AMD64="\(.*\)"/\1/p' "${init}")" \
                 "sha256-arm64=$(sed -n 's/^ASDF_SHA256_ARM64="\(.*\)"/\1/p' "${init}")"; do
         [[ "${row}" == *";${want}"* && "${want}" != *= && "${want}" != tag=v ]] || fail "initialise.sh pin ${want} is not in the debian asdf row"
     done
-    want="repo=$(sed -n 's/^ASDF_NODEJS_REPO="\(.*\)"/\1/p' "${init}");ref=$(sed -n 's/^ASDF_NODEJS_REF="\(.*\)"/\1/p' "${init}")"
-    for got in macos debian; do
-        grep -q "^nodejs|asdf|nodejs;${want}\$" "${REPO_ROOT}/install/${got}.cli.manifest" || fail "initialise.sh nodejs plugin pin differs from ${got}.cli.manifest"
-    done
+    want="repo=$(sed -n 's/^ASDF_NODEJS_REPO="\(.*\)"/\1/p' "${init}")"
+    grep -q "^nodejs|asdf|nodejs;${want}\$" "${REPO_ROOT}/install/debian.cli.manifest" || fail "initialise.sh nodejs plugin repo differs from debian.cli.manifest"
 }
 
 t_every_script_is_documented() {

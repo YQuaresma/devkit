@@ -4,7 +4,7 @@ Installer for a developer machine (macOS and Debian): the package manifests and 
 
 > [!WARNING]
 > **These are one person's tools, not an installer you should run blind.**
-> `run-manifest.sh --install` uses `sudo` and is not additive-only. It will:
+> `run-manifest.sh --cli --install` uses `sudo` and is not additive-only. It will:
 >
 > - install the CLI tier from the OS manifest
 > - change your **default login shell** to Zsh
@@ -41,16 +41,16 @@ A row is `name|channel|spec`: the tool's name, the channel that installs it, and
 
 | Channel | Installs | Trust |
 |---|---|---|
-| `brew` | Homebrew formulae and casks (macOS) | Homebrew's checksums; a third-party tap is pinned by commit |
+| `brew` | Homebrew formulae and casks (macOS) | Homebrew's checksums; a third-party tap can be pinned by commit |
 | `apt` | apt packages (Debian), from the distro or a vendor repo, or a vendor `.deb` | apt signatures; a vendor key pinned by fingerprint; a `.deb` pinned by sha256 |
 | `github-release` | a binary from a GitHub release asset | pinned tag and sha256 per architecture |
 | `download-zip` | a zip from a GitHub release, unpacked (fonts) | pinned tag and sha256; symlink entries refused |
 | `app-tarball` | a vendor app tarball (JetBrains Toolbox, Postman) | pinned version and sha256 |
 | `vendor-script` | a vendor's installer script (Zed, Herdr) | pinned sha256, and a confirm before it runs |
-| `git-clone` | a git repository (oh-my-zsh, its theme and plugins) | pinned commit |
-| `asdf` | a runtime through an asdf plugin (Node.js, Go, Terraform, .NET SDK, pnpm) | plugin pinned by commit |
+| `git-clone` | a git repository (oh-my-zsh, its theme and plugins) | follows upstream |
+| `asdf` | a runtime through an asdf plugin (Node.js, Go, Terraform, .NET SDK, pnpm) | follows upstream |
 | `uv` | uv-managed Python | uv's own checks |
-| `npm` | a global npm package (Debian) | pinned version |
+| `npm` | a global npm package (Debian) | the newest release |
 | `jetbrains-plugin` | an IDE plugin, through the IDE's own `installPlugins` | the JetBrains Marketplace |
 | `login-shell` | Zsh as your login shell | the shell is looked up only in system folders |
 | `system` | nothing: tools that ship with the OS are only verified | none |
@@ -144,7 +144,7 @@ npx 'github:YQuaresma/devkit#semver:*' uninstall        # remove the links; chec
 - Reuses a `DEVKIT_REPO_DIR` that is already a git checkout; any other existing folder stops the install.
 - Puts a fresh clone on the newest release tag (`vMAJOR.MINOR.PATCH`; prereleases and other tag names are not releases), or the tip of `main` while there is none. The tag must be signed by the release key (fingerprint `EE31823D2AEF2A36B2C8921BF8917E2CD78733A5`, public key in `npm/release-key.asc`, shipped in the package): `git verify-tag` runs against a throwaway keyring holding only that key, the signature's primary-key fingerprint must equal the pinned one, and otherwise the install stops and removes the fresh clone. `gpg` is required; nothing needs to be in your own keyring.
 - Makes `~/.devkit` a real folder and links only the checkout's `bin/` and `install/` into it. Other files in that folder stay; an earlier whole-folder link to the checkout is replaced; a link elsewhere stops the install.
-- Prints the next step, `bash ~/.devkit/install/run-manifest.sh --install`, and does not run it: that script has its own [gates](#update-gates).
+- Prints the next step, `bash ~/.devkit/install/run-manifest.sh --cli --install`, and does not run it: that script has its own [gates](#update-gates).
 
 `upgrade`:
 
@@ -157,15 +157,15 @@ npx 'github:YQuaresma/devkit#semver:*' uninstall        # remove the links; chec
 `run-manifest.sh` reads the manifest of your OS and installs what is listed, one channel script per install mechanism (Homebrew, apt, npm, GitHub releases, …):
 
 ```bash
-bash ~/.devkit/install/run-manifest.sh --install                  # install the CLI tools
+bash ~/.devkit/install/run-manifest.sh --cli --install                  # install the CLI tools
 bash ~/.devkit/install/run-manifest.sh --gui --install            # install the GUI apps
-bash ~/.devkit/install/run-manifest.sh --install --only NAME      # install one row
-bash ~/.devkit/install/run-manifest.sh --install --dry-run        # show what would happen, change nothing
-bash ~/.devkit/install/run-manifest.sh --check                    # print each tool's installed version; exit 1 if any is missing
-bash ~/.devkit/install/run-manifest.sh --list                     # print the tool names for this OS, in install order
-bash ~/.devkit/install/run-manifest.sh --upgrade                  # upgrade the installed tools
-bash ~/.devkit/install/run-manifest.sh --uninstall                # remove the installed tools
-bash ~/.devkit/install/run-manifest.sh --bump                     # move the pinned versions in the manifests; installs nothing
+bash ~/.devkit/install/run-manifest.sh --cli --install --only NAME      # install one row
+bash ~/.devkit/install/run-manifest.sh --cli --install --dry-run        # show what would happen, change nothing
+bash ~/.devkit/install/run-manifest.sh --cli --check                    # print each tool's installed version; exit 1 if any is missing
+bash ~/.devkit/install/run-manifest.sh --cli --list                     # print the tool names for this OS, in install order
+bash ~/.devkit/install/run-manifest.sh --cli --upgrade                  # upgrade the installed tools
+bash ~/.devkit/install/run-manifest.sh --cli --uninstall                # remove the installed tools
+bash ~/.devkit/install/run-manifest.sh --cli --bump                     # move the pinned versions in the manifests; installs nothing
 ```
 
 `--install`:
@@ -196,7 +196,7 @@ bash ~/.devkit/install/run-manifest.sh --bump                     # move the pin
 
 Options that apply to the modes above:
 
-- `--gui` acts on the GUI apps (`install/macos.gui.manifest` or `install/debian.gui.manifest`) instead of the CLI tools.
+- Every run needs exactly one of `--cli` (the CLI tools) or `--gui` (the GUI apps: `install/macos.gui.manifest` or `install/debian.gui.manifest`).
 - `--only NAME` limits the action to that row; repeat it for several.
 - `--dry-run` reports what the action would do and changes nothing.
 
@@ -204,13 +204,13 @@ Every download is pinned and verified, and the steps that run vendor code ask fi
 
 ## CLI apps installation (Default)
 
-The CLI tier is what `--install` installs without `--gui`:
+The CLI tier is what `--cli --install` installs:
 
 ```bash
-bash ~/.devkit/install/run-manifest.sh --install                                  # every CLI tool
-bash ~/.devkit/install/run-manifest.sh --install --only gitleaks                  # just gitleaks
-bash ~/.devkit/install/run-manifest.sh --install --only gitleaks --only yq        # just gitleaks and yq
-bash ~/.devkit/install/run-manifest.sh --install --dry-run                        # show what would happen, change nothing
+bash ~/.devkit/install/run-manifest.sh --cli --install                                  # every CLI tool
+bash ~/.devkit/install/run-manifest.sh --cli --install --only gitleaks                  # just gitleaks
+bash ~/.devkit/install/run-manifest.sh --cli --install --only gitleaks --only yq        # just gitleaks and yq
+bash ~/.devkit/install/run-manifest.sh --cli --install --dry-run                        # show what would happen, change nothing
 ```
 
 | Tool | macOS (`macos.cli.manifest`) | Debian (`debian.cli.manifest`) |
@@ -218,11 +218,11 @@ bash ~/.devkit/install/run-manifest.sh --install --dry-run                      
 | asdf | Homebrew formula | GitHub release, pinned sha256 |
 | AWS CLI | Homebrew formula | apt package |
 | Azure CLI | Homebrew cask | apt package |
-| Azurite | Homebrew formula | npm package, pinned version |
+| Azurite | Homebrew formula | npm package |
 | bat | Homebrew formula | apt package |
 | build-essential | — | apt package |
 | ca-certificates | — | apt package |
-| Claude Code | Homebrew cask | npm package, pinned version |
+| Claude Code | Homebrew cask | npm package |
 | curl | ships with macOS, only verified | apt package |
 | Default shell | sets Zsh as the login shell | sets Zsh as the login shell |
 | direnv | Homebrew formula | apt package |
@@ -233,30 +233,30 @@ bash ~/.devkit/install/run-manifest.sh --install --dry-run                      
 | git-filter-repo | Homebrew formula | apt package |
 | gitleaks | Homebrew formula | GitHub release, pinned sha256 |
 | gnupg | Homebrew formula | apt package |
-| Go | asdf plugin, pinned commit | asdf plugin, pinned commit |
+| Go | asdf plugin | asdf plugin |
 | gojq | Homebrew formula | apt package |
 | Google Cloud CLI | Homebrew cask | apt package |
 | jq | Homebrew formula | apt package |
 | nano | Homebrew formula | apt package |
 | Nerd Font Inconsolata | Homebrew cask | GitHub release zip, pinned sha256 |
-| .NET SDK | asdf plugin, pinned commit | asdf plugin, pinned commit |
-| Node.js | asdf plugin, pinned commit | asdf plugin, pinned commit |
-| Oh My Zsh | git clone, pinned commit | git clone, pinned commit |
-| omp | GitHub release, pinned sha256 | GitHub release, pinned sha256 |
-| pnpm | asdf plugin, pinned commit | asdf plugin, pinned commit |
-| Powerlevel10k | git clone, pinned commit | git clone, pinned commit |
+| .NET SDK | asdf plugin | asdf plugin |
+| Node.js | asdf plugin | asdf plugin |
+| Oh My Zsh | git clone | git clone |
+| omp | Homebrew formula from `can1357/tap` | GitHub release, pinned sha256 |
+| pnpm | asdf plugin | asdf plugin |
+| Powerlevel10k | git clone | git clone |
 | Python | uv-managed Python | uv-managed Python |
 | rsync | Homebrew formula | apt package |
 | software-properties-common | — | apt package |
-| Terraform | asdf plugin, pinned commit | asdf plugin, pinned commit |
+| Terraform | asdf plugin | asdf plugin |
 | unzip | Homebrew formula | apt package |
 | uv | Homebrew formula | GitHub release, pinned sha256 |
 | yq | Homebrew formula | GitHub release, pinned sha256 |
 | zip | Homebrew formula | apt package |
 | zoxide | Homebrew formula | apt package |
 | zsh | ships with macOS, only verified | apt package |
-| zsh-autosuggestions | git clone, pinned commit | git clone, pinned commit |
-| zsh-syntax-highlighting | git clone, pinned commit | git clone, pinned commit |
+| zsh-autosuggestions | git clone | git clone |
+| zsh-syntax-highlighting | git clone | git clone |
 
 ## GUI Apps installation (Optional)
 
@@ -315,7 +315,7 @@ Every install is reversed by the same command with `--uninstall`:
 
 | Command | Removes |
 |---------|---------|
-| `run-manifest.sh --uninstall [--only NAME]` | Every CLI manifest row except the bootstrap tools (`git`, `curl`, `zsh`, `gnupg`, `gh`); a vendor-script row without `remove=` prints its own uninstall step instead |
+| `run-manifest.sh --cli --uninstall [--only NAME]` | Every CLI manifest row except the bootstrap tools (`git`, `curl`, `zsh`, `gnupg`, `gh`); a vendor-script row without `remove=` prints its own uninstall step instead |
 | `run-manifest.sh --gui --uninstall [--only NAME]` | The GUI apps of this OS: Homebrew casks (macOS), or on Debian the package plus its apt repo, keyring and pin (config is never purged), downloaded `.deb`s, tarball installs and the files the Zed and Herdr installers leave under `~/.local` (herdr-core stays: the app manages it); on both, the JetBrains plugins |
 | `asdf uninstall <name> <version>` | One runtime version (Node, Go, Terraform, pnpm, .NET SDK) |
 
@@ -332,10 +332,10 @@ It **fails closed**: with no terminal to answer on, nothing is applied.
 
 **Third-party downloads are pinned, and `--bump` moves the pins.** What comes from outside the distro and Homebrew
 (GitHub release binaries and zips, vendor installer scripts and their payloads, app tarballs, git clones, asdf
-plugins, npm packages, third-party Homebrew taps, downloaded `.deb`s) carries its version, hash or commit in the
-manifest row; `--install` and `--upgrade` install exactly that and refuse on a mismatch. The packages of apt and of
-Homebrew's own taps are not pinned: Debian stable lags macOS (parity is by tool, not by version). To take newer
-upstream releases, run `~/.devkit/install/run-manifest.sh --bump` (and `--gui --bump`): it looks up the newest
+plugins, npm packages, downloaded `.deb`s) carries its version, hash or commit in the
+manifest row; `--install` and `--upgrade` install exactly that and refuse on a mismatch. The packages of apt and
+Homebrew (third-party taps included) are not pinned: Debian stable lags macOS (parity is by tool, not by version). To take newer
+upstream releases, run `~/.devkit/install/run-manifest.sh --cli --bump` (and `--gui --bump` for the apps): it looks up the newest
 versions, rewrites the pins in the checkout's manifests and prints the diff, so each upgrade is a manifest change
 you review and commit. [`install/channels/README.md`](install/channels/README.md#pins-and---bump) lists every pin.
 

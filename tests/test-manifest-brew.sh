@@ -82,11 +82,11 @@ t_a_third_party_tap_is_checked_out_at_the_pinned_commit_before_the_install() {
     assert_eq "auto=1" "$(tail -1 "${TEST_TMP}/brew-env")" "brew must not auto-update (it would move the tap back)"
 }
 
-t_a_third_party_tap_without_a_valid_pin_is_refused_before_brew_runs() {
+t_an_invalid_or_misplaced_pin_is_refused_before_brew_runs() {
     use_brew; tap_fixture
-    run channel_install orca "--cask stablyai/orca/orca"
+    run channel_install codex "--cask codex;tap-ref=${TAP_A}"
     assert_status 1
-    assert_out_has "needs tap-ref=<40-hex commit sha>"
+    assert_out_has "only applies to a third-party tap"
     run channel_upgrade orca "--cask stablyai/orca/orca;tap-ref=main"
     assert_status 1
     run channel_install orca "--cask stablyai/orca/orca;tap-ref=${TAP_A:0:10}"
@@ -113,7 +113,7 @@ t_upgrade_repins_the_tap_and_asks_for_outdated_packages_uncached() {
     assert_eq "auto=1" "$(tail -1 "${TEST_TMP}/brew-env")"
 }
 
-t_packages_from_homebrews_own_taps_are_not_pinned() {
+t_packages_without_tap_ref_are_not_pinned() {
     use_brew
     stub brew 'exit 0'
     stub git 'exit 99'
@@ -122,6 +122,8 @@ t_packages_from_homebrews_own_taps_are_not_pinned() {
     run channel_install x "homebrew/cask/x"
     assert_status 0
     run channel_install gh "gh"
+    assert_status 0
+    run channel_install orca "--cask stablyai/orca/orca"
     assert_status 0
     assert_not_called git
     assert_eq "" "$(calls brew | grep -E '^tap' || true)"
@@ -146,7 +148,7 @@ t_bump_pins_the_tip_of_the_tap_repository_and_leaves_homebrew_rows_alone() {
     assert_status 0
     assert_eq "--cask stablyai/orca/orca;tap-ref=$(printf '4%.0s' {1..40})" "${OUT}"
     run _brew_bump "--cask stablyai/orca/orca"
-    assert_eq "--cask stablyai/orca/orca;tap-ref=$(printf '4%.0s' {1..40})" "${OUT}"
+    assert_eq "--cask stablyai/orca/orca" "${OUT}" "an unpinned row stays unpinned"
     run _brew_bump "--cask codex;locate=codex"
     assert_eq "--cask codex;locate=codex" "${OUT}"
     stub git 'exit 1'

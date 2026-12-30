@@ -2,7 +2,7 @@
 # download-zip channel for run-manifest.sh, sourced in a subshell by cli_dispatch (never executed).
 # spec: "<owner/repo>;tag=<tag>;asset=<file>;sha256=<hex>;dest=<dir>" — a release zip unpacked into dest (a leading "~" is
 # $HOME). The release is pinned: install and upgrade fetch exactly <tag> and refuse a zip whose sha256 is not the pinned
-# one, or that holds a symlink entry or an unsafe path; `run-manifest.sh --bump` moves the pins (_download_zip_bump).
+# one, or that holds a symlink entry or an unsafe path; `run-manifest.sh --cli --bump` moves the pins (_download_zip_bump).
 # The files it creates are listed in ~/.local/state/run-manifest/<NAME>.files so uninstall removes
 # exactly those; the installed release tag is kept in <NAME>.version. No sudo.
 

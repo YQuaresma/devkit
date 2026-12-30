@@ -2,9 +2,8 @@
 # git-clone channel for run-manifest.sh, sourced in a subshell by cli_dispatch (never executed).
 # spec: "<https-url>;dest=<dir>;ref=<commit sha>", a leading "~" in dir means $HOME, e.g.
 #   "https://github.com/ohmyzsh/ohmyzsh;dest=~/.oh-my-zsh;ref=<40 hex>".
-# ref= pins the clone to a full commit sha: install and upgrade end with HEAD detached at exactly that commit
-# (fetched by sha, then checked with rev-parse HEAD) and never follow the branch; `run-manifest.sh --bump` moves
-# the pin to the upstream default branch's tip (_git_clone_bump).
+# With ref= (a full commit sha) install and upgrade end with HEAD detached at exactly that commit, and `run-manifest.sh
+# --bump` moves the pin. Without ref= they follow the tip of the remote's default branch (also detached).
 # A dest that is a symlink or a directory that is not a git work tree (the home-manager symlinks
 # into the Nix store) is never touched: it counts as installed, is skipped by install and upgrade.
 
@@ -39,26 +38,27 @@ _git_clone_parse() {
     fi
 }
 
-# _git_clone_ref SPEC — set GC_REF to the pinned commit sha; fail without a full 40-hex ref=.
+# _git_clone_ref SPEC — set GC_REF to the pinned commit sha, empty without ref=; fail on a ref= that is not 40 hex.
 _git_clone_ref() {
-    GC_REF="$(spec_opt "$1" ref)" || GC_REF=""
+    GC_REF="$(spec_opt "$1" ref)" || { GC_REF=""; return 0; }
     if ! [[ "${GC_REF}" =~ ^[0-9a-f]{40}$ ]]; then
-        error "git-clone: the spec needs ref=<40-hex commit sha> (run run-manifest.sh --bump): $(printf '%q' "${GC_REF}")"
+        error "git-clone: ref= must be ref=<40-hex commit sha>: $(printf '%q' "${GC_REF}")"
         return 1
     fi
 }
 
-# _git_clone_pin — move the clone at GC_DEST to the commit GC_REF: fetch it by sha, check it out detached, and fail
-# unless HEAD is that commit afterwards.
+# _git_clone_pin — move the clone at GC_DEST to GC_REF, or without one to the remote's default branch tip: fetch,
+# check out detached, and with a GC_REF fail unless HEAD is that commit afterwards.
 _git_clone_pin() {
-    local head
+    local head fetch="${GC_REF:-HEAD}" target="${GC_REF:-FETCH_HEAD}"
     if [[ "${MANAGE_DRY_RUN:-0}" -eq 1 ]]; then
-        cli_run git -C "${GC_DEST}" fetch --depth 1 --quiet origin "${GC_REF}" || return 1
-        cli_run git -C "${GC_DEST}" checkout --quiet --detach "${GC_REF}" || return 1
+        cli_run git -C "${GC_DEST}" fetch --depth 1 --quiet origin "${fetch}" || return 1
+        cli_run git -C "${GC_DEST}" checkout --quiet --detach "${target}" || return 1
         return 0
     fi
-    git -C "${GC_DEST}" fetch --depth 1 --quiet origin "${GC_REF}" || return 1
-    git -C "${GC_DEST}" checkout --quiet --detach "${GC_REF}" || return 1
+    git -C "${GC_DEST}" fetch --depth 1 --quiet origin "${fetch}" || return 1
+    git -C "${GC_DEST}" checkout --quiet --detach "${target}" || return 1
+    [[ -n "${GC_REF}" ]] || return 0
     head="$(git -C "${GC_DEST}" rev-parse HEAD)" || return 1
     if [[ "${head}" != "${GC_REF}" ]]; then
         error "git-clone: ${GC_DEST} is at ${head}, not the pinned ${GC_REF}"
@@ -163,10 +163,12 @@ channel_uninstall() {
     cli_run rm -rf -- "${GC_DEST}" || return 1
 }
 
-# _git_clone_bump SPEC — print SPEC with ref= set to the tip of the remote's default branch (`git ls-remote URL HEAD`).
+# _git_clone_bump SPEC — print SPEC with ref= set to the tip of the remote's default branch (`git ls-remote URL HEAD`);
+# a spec without ref= is returned as it is.
 _git_clone_bump() {
     local spec="$1" sha
     _git_clone_parse "${spec}" || return 1
+    spec_opt "${spec}" ref >/dev/null || { printf '%s\n' "${spec}"; return 0; }
     sha="$(git ls-remote -- "${GC_URL}" HEAD | awk 'NR == 1 { print $1 }')" || return 1
     if ! [[ "${sha}" =~ ^[0-9a-f]{40}$ ]]; then
         error "git-clone: could not read HEAD of ${GC_URL}" >&2

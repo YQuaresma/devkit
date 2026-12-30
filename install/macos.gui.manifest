@@ -2,7 +2,6 @@
 #   name|channel|spec   (for a cask the name is the Homebrew cask name and the spec "--cask <cask>"; atom-material-icons-rider
 #   and atom-material-icons-webstorm are plugins, installed by Rider and WebStorm themselves through the jetbrains-plugin channel)
 # Format and channel contract: install/channels/README.md. Rows are sorted by name.
-# A third-party tap row (orca) carries tap-ref=, a commit; `run-manifest.sh --gui --bump` rewrites it to the tap's newest commit.
 # debian.gui.manifest is a subset of this file: Debian has no counterpart for etcher (its apt repo stops at
 # 1.14.3, which needs gconf packages current Debian and Ubuntu no longer ship), claude-duet (Mac, iPhone and Android
 # only), meetingbar, notion, rectangle, sourcetree and whatsapp, and its docker-engine and docker-desktop rows are the Debian side of the
@@ -23,7 +22,7 @@ herdr-app|brew|--cask herdr-app
 jetbrains-toolbox|brew|--cask jetbrains-toolbox
 meetingbar|brew|--cask meetingbar
 notion|brew|--cask notion
-orca|brew|--cask stablyai/orca/orca;tap-ref=f5f3b7f3583319e6ec34bc088611a964c4f7d4c7
+orca|brew|--cask stablyai/orca/orca
 postman|brew|--cask postman
 rectangle|brew|--cask rectangle
 sourcetree|brew|--cask sourcetree

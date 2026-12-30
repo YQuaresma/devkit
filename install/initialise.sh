@@ -4,7 +4,7 @@
 # run-manifest.sh does, so the manifest's nodejs row owns it afterwards), plus the gh CLI, and
 # authenticates with GitHub (no SSH key needed — auth goes over HTTPS via gh), then deletes itself and
 # prints the next steps. It does not install the devkit: run its npx installer yourself
-# (npx 'github:YQuaresma/devkit#semver:*'), then install/run-manifest.sh --install.
+# (npx 'github:YQuaresma/devkit#semver:*'), then install/run-manifest.sh --cli --install.
 #
 # Usage:
 #   bash ~/initialise.sh
@@ -350,7 +350,7 @@ print_next_steps() {
     echo "While the repo is private, git needs GitHub credentials for the clone: run 'gh auth setup-git' first."
     echo "Then install the tools:"
     echo
-    echo "  bash ~/.devkit/install/run-manifest.sh --install"
+    echo "  bash ~/.devkit/install/run-manifest.sh --cli --install"
 }
 
 # ---------------------------------

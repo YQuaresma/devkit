@@ -63,7 +63,7 @@ _dl_pin() {
     local value
     value="$(spec_opt "$1" "$2")" || value=""
     if [[ -z "${value}" ]]; then
-        error "The spec has no pinned $3 ($2=); run run-manifest.sh --bump to fill it in" >&2
+        error "The spec has no pinned $3 ($2=); run run-manifest.sh --cli --bump to fill it in" >&2
         return 1
     fi
     _dl_valid "$3" "${value}" "$4" || return 1

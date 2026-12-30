@@ -3,7 +3,7 @@
 # spec: "<https-url>;sha256=<hex>", optionally followed by ";upgrade=<command>", e.g.
 #   "https://astral.sh/uv/install.sh;sha256=<hex>;upgrade=uv self update".
 # sha256= pins the installer script: it is required, and a script that hashes differently is refused (there is no
-# override, CLI_ASSUME_YES included). `run-manifest.sh --bump` re-fetches the script and rewrites the pin
+# override, CLI_ASSUME_YES included). `run-manifest.sh --gui --bump` re-fetches the script and rewrites the pin
 # (_vendor_script_bump), so a changed script shows up as a manifest diff.
 # More options for installers that have no updater and leave files behind (zed.dev's install.sh):
 #   ";reinstall"            --upgrade runs the installer again (same confirm gate) instead of a command, unless

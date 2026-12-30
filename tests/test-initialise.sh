@@ -57,7 +57,7 @@ t_a_fresh_machine_prints_the_next_steps_never_runs_npx_and_deletes_itself() {
     assert_status 0
     assert_out_has "Bootstrap complete."
     assert_out_has "npx 'github:YQuaresma/devkit#semver:*'"
-    assert_out_has "bash ~/.devkit/install/run-manifest.sh --install"
+    assert_out_has "bash ~/.devkit/install/run-manifest.sh --cli --install"
     assert_out_lacks "[y/N]"
     assert_eq "" "$(calls npx)" "npx must not run"
     ! calls gh | grep -q '^repo clone' || fail "no repo is cloned with gh"
