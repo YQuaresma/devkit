@@ -36,6 +36,7 @@ omp|github-release|can1357/oh-my-pi;tag=v19.9.0;amd64=omp-linux-x64;arm64=omp-li
 pnpm|asdf|pnpm;repo=https://github.com/jonathanmorley/asdf-pnpm.git
 powerlevel10k|git-clone|https://github.com/romkatv/powerlevel10k;dest=~/.oh-my-zsh-custom/themes/powerlevel10k
 python|uv|python
+qemu|apt|qemu-system;locate=qemu-system-aarch64
 rsync|apt|rsync
 software-properties-common|apt|software-properties-common
 terraform|asdf|terraform;repo=https://github.com/asdf-community/asdf-hashicorp.git
