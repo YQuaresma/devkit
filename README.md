@@ -246,6 +246,7 @@ bash ~/.devkit/install/run-manifest.sh --cli --install --dry-run                
 | pnpm | asdf plugin | asdf plugin |
 | Powerlevel10k | git clone | git clone |
 | Python | uv-managed Python | uv-managed Python |
+| QEMU | Homebrew formula | apt package |
 | rsync | Homebrew formula | apt package |
 | software-properties-common | — | apt package |
 | Terraform | asdf plugin | asdf plugin |

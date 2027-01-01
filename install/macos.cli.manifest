@@ -34,6 +34,7 @@ omp|brew|can1357/tap/omp
 pnpm|asdf|pnpm;repo=https://github.com/jonathanmorley/asdf-pnpm.git
 powerlevel10k|git-clone|https://github.com/romkatv/powerlevel10k;dest=~/.oh-my-zsh-custom/themes/powerlevel10k
 python|uv|python
+qemu|brew|qemu;locate=qemu-system-aarch64
 rsync|brew|rsync
 terraform|asdf|terraform;repo=https://github.com/asdf-community/asdf-hashicorp.git
 unzip|brew|unzip
